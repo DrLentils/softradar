@@ -11,17 +11,7 @@ import os
 import numpy as np
 
 from softradar.core.model import GpsTrack
-
-
-def _nmea_coord(value: str, hemi: str) -> float:
-    """ddmm.mmmm / dddmm.mmmm → grados decimales."""
-    if not value:
-        raise ValueError
-    dot = value.index(".") if "." in value else len(value)
-    deg = float(value[: dot - 2])
-    minutes = float(value[dot - 2 :])
-    out = deg + minutes / 60.0
-    return -out if hemi in ("S", "W") else out
+from softradar.io.gps import parse_gga, track_from_points
 
 
 def parse_dzg(path: str | os.PathLike) -> np.ndarray:
@@ -41,36 +31,15 @@ def parse_dzg(path: str | os.PathLike) -> np.ndarray:
                     scan = int(float(parts[1]))
                 except ValueError:
                     scan = None
-            elif tag.endswith("GGA") and scan is not None and len(parts) > 9:
-                try:
-                    if parts[6] in ("", "0"):
-                        continue  # sin solución GPS
-                    lat = _nmea_coord(parts[2], parts[3])
-                    lon = _nmea_coord(parts[4], parts[5])
-                    elev = float(parts[9]) if parts[9] else np.nan
-                except (ValueError, IndexError):
+            elif tag.endswith("GGA") and scan is not None:
+                g = parse_gga(line)
+                if g is None:
                     continue
-                rows.append((scan, lon, lat, elev))
+                rows.append((scan, *g))
                 scan = None
     return np.array(rows, dtype=np.float64).reshape(-1, 4)
 
 
 def gps_track_for(path: str | os.PathLike, n_traces: int) -> GpsTrack | None:
     """Interpola las posiciones GPS a cada traza (extrapolación constante en los extremos)."""
-    pts = parse_dzg(path)
-    if len(pts) < 2:
-        return None
-    order = np.argsort(pts[:, 0])
-    pts = pts[order]
-    _, uniq = np.unique(pts[:, 0], return_index=True)
-    pts = pts[uniq]
-    tr = np.arange(n_traces, dtype=np.float64)
-    lon = np.interp(tr, pts[:, 0], pts[:, 1])
-    lat = np.interp(tr, pts[:, 0], pts[:, 2])
-    elev_src = pts[:, 3]
-    if np.all(np.isnan(elev_src)):
-        elev = np.full(n_traces, np.nan)
-    else:
-        ok = ~np.isnan(elev_src)
-        elev = np.interp(tr, pts[ok, 0], elev_src[ok])
-    return GpsTrack(lon=lon, lat=lat, elev_m=elev)
+    return track_from_points(parse_dzg(path), n_traces)

@@ -111,7 +111,15 @@ class InterpretationMixin:
             a = m_exp.addAction(label)
             a.triggered.connect(lambda _=False, f=fmt: self.export_points_dialog(f))
             self.exp_actions[fmt] = a
+        m_data = m_file.addMenu("Exportar datos procesados")
+        self.act_exp_segy = m_data.addAction("SEG-Y…")
+        self.act_exp_segy.triggered.connect(lambda: self.export_data_dialog("segy"))
+        self.act_exp_ascii = m_data.addAction("Texto ASCII (matriz)…")
+        self.act_exp_ascii.triggered.connect(lambda: self.export_data_dialog("ascii"))
+        self.exp_actions["segy"] = self.act_exp_segy
+        self.exp_actions["ascii"] = self.act_exp_ascii
         anchor = self.act_export
+        m_file.insertMenu(anchor, m_data)
         m_file.insertAction(anchor, self.act_georef)
         m_file.insertAction(anchor, self.act_ungeoref)
         m_file.insertMenu(anchor, m_exp)
@@ -177,6 +185,46 @@ class InterpretationMixin:
         self._rebuild_source()
         self.statusBar().showMessage(f"Velocidad del radargrama: {fmt_num(v, 4)} m/ns "
                                      "(eje de profundidad, picks y pasos sugeridos).", 8000)
+
+    def show_track_map(self) -> None:
+        rg = self._interp_rg()
+        if rg is None or rg.gps is None:
+            QMessageBox.information(self, "Mapa del recorrido", "El perfil no tiene coordenadas: cargue el GPS "
+                                    "o use Archivo → Georreferenciar perfil.")
+            return
+        from softradar.ui.map_dialog import TrackMapDialog
+
+        colors = {la.name: la.color for la in self.analysis.picks.layers}
+        TrackMapDialog(rg, self.analysis.picks, self.analysis.hyps, colors, self).exec()
+
+    def export_data_dialog(self, kind: str) -> None:
+        rg = self._interp_rg()
+        if rg is None:
+            return
+        base = os.path.splitext(os.path.basename(rg.source_path))[0] or "radargrama"
+        ext, filt = (".sgy", "SEG-Y (*.sgy *.segy)") if kind == "segy" else (".txt", "Texto (*.txt *.csv *.asc)")
+        start = os.path.join(self.settings.value("last_export_dir", self.settings.value("last_dir", "")),
+                             f"{base}_procesado{ext}")
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar datos procesados", start, filt)
+        if not path:
+            return
+        if not os.path.splitext(path)[1]:
+            path += ext
+        try:
+            if kind == "segy":
+                from softradar.io.segy import write_segy
+
+                write_segy(path, rg)
+            else:
+                from softradar.io.ascii import write_ascii
+
+                write_ascii(path, rg, excel_es=True)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Error al exportar", str(exc))
+            return
+        self.settings.setValue("last_export_dir", os.path.dirname(path))
+        note = " (Δt en picosegundos, convención GPR)" if kind == "segy" else ""
+        self.statusBar().showMessage(f"Datos exportados: {os.path.basename(path)}{note}", 8000)
 
     def georef_dialog(self) -> None:
         if self.source is None:
@@ -336,6 +384,7 @@ class InterpretationMixin:
             if not src:
                 return False
         proj = lp.project
+        self.overrides = dict(proj.overrides)  # antes de leer: incluye las opciones de importación ASCII
         if not self.open_file(src, keep_state=True):
             return False
         if 0 <= proj.channel < self.cb_channel.count():

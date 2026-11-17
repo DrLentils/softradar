@@ -200,7 +200,12 @@ def test_every_step_has_spanish_help():
 
 
 def test_purity_input_not_modified():
+    from softradar.core.model import GpsTrack
+
     rg = make_synthetic(SyntheticSpec(wow_amp=1.0))
+    n = rg.n_traces
+    rg = rg.replace(marks=np.array([0, 100, 200, 300]), gps=GpsTrack(
+        lon=-74.08 + np.arange(n) * 2e-7, lat=np.full(n, 4.61), elev_m=2600 + np.sin(np.arange(n) / 50)))
     before = rg.data.copy()
     for step in all_steps():
         step.apply(rg, step.defaults(rg))

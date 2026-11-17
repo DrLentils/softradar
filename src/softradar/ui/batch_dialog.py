@@ -190,7 +190,9 @@ class BatchDialog(QDialog):
         d = QFileDialog.getExistingDirectory(self, "Agregar carpeta", self.start_dir)
         if not d:
             return
-        exts = tuple(READERS)
+        from softradar.io.registry import ASCII_EXTS
+
+        exts = tuple(e for e in READERS if e not in ASCII_EXTS)  # los .csv/.txt pueden ser registros
         found = []
         for root, _dirs, files in os.walk(d):
             found += [os.path.join(root, f) for f in files if f.lower().endswith(exts)]

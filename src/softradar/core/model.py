@@ -56,6 +56,7 @@ class Radargram:
     domain: str = "time"             # "time" | "depth"
     z0_m: float = 0.0                # profundidad de la primera fila (dominio de profundidad)
     dz_m: float = 0.0                # paso en profundidad (dominio de profundidad)
+    datum_m: float = float("nan")    # cota de referencia tras la corrección topográfica (m)
 
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
@@ -106,8 +107,15 @@ class Radargram:
         return self.z0_m if self.is_depth else self.t0_ns
 
     @property
+    def has_datum(self) -> bool:
+        return bool(np.isfinite(self.datum_m))
+
+    @property
     def y_label(self) -> str:
-        return "Profundidad (m)" if self.is_depth else "Tiempo doble de viaje (ns)"
+        if self.is_depth:
+            return f"Profundidad bajo la cota {self.datum_m:.2f} m (m)".replace(".", ",") if self.has_datum \
+                else "Profundidad (m)"
+        return "Tiempo doble de viaje (ns)" + (" desde la cota de referencia" if self.has_datum else "")
 
     @property
     def y_unit(self) -> str:

@@ -55,10 +55,33 @@ def uniform_axis(x0: float, x1: float, dx: float) -> np.ndarray:
     return x0 + dx * np.arange(n)
 
 
+def positions_from_gps(rg: Radargram, smooth_traces: int) -> np.ndarray:
+    """Distancia acumulada a lo largo del recorrido GPS (en UTM), suavizado para no sumar el ruido."""
+    from scipy.ndimage import uniform_filter1d
+
+    from softradar.export.crs import to_crs
+
+    if rg.gps is None:
+        raise ValueError("El perfil no tiene GPS: cargue el archivo de posiciones o use otro modo.")
+    e, n, _, _ = to_crs(rg.gps.lon, rg.gps.lat, "utm")
+    if smooth_traces > 1:
+        e = uniform_filter1d(e, smooth_traces, mode="nearest")
+        n = uniform_filter1d(n, smooth_traces, mode="nearest")
+    return np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(e), np.diff(n)))])
+
+
 def _run_distance(rg: Radargram, p: dict[str, Any]) -> Radargram:
     dx = p["dx_m"]
     if p["mode"] == "marks":
         x = positions_from_marks(rg.n_traces, rg.marks, p["mark_spacing_m"], p["first_mark_m"])
+    elif p["mode"] == "gps":
+        x = positions_from_gps(rg, p["gps_smooth"])
+        moving = np.r_[True, np.diff(x) > 1e-4]  # trazas detenidas (sin avance) se descartan
+        if moving.sum() < 2:
+            raise ValueError("El GPS no registra desplazamiento a lo largo del perfil.")
+        if not moving.all():
+            rg = take_traces(rg, np.flatnonzero(moving))
+            x = x[moving]
     else:
         if not rg.distance_calibrated:
             raise ValueError(
@@ -97,7 +120,8 @@ register(
         category="Trazas y distancia",
         what=(
             "Asigna a cada traza su posición real y remuestrea el perfil a un espaciamiento "
-            "constante. «Por marcas»: las marcas de usuario se tomaron cada D metros y las trazas "
+            "constante. «Por GPS»: distancia recorrida según las posiciones GPS. «Por marcas»: las "
+            "marcas de usuario se tomaron cada D metros y las trazas "
             "intermedias se reparten linealmente (corrige cambios de velocidad al caminar). "
             "«Paso constante»: solo cambia la densidad de trazas de un perfil ya calibrado."
         ),
@@ -112,6 +136,7 @@ register(
                 choices=(
                     ("marks", "Por marcas de usuario"),
                     ("uniform", "Paso constante (perfil calibrado)"),
+                    ("gps", "Por GPS (distancia recorrida)"),
                 ),
                 typical="Por marcas (adquisición por tiempo)",
                 tooltip="Por marcas: posición a partir de las marcas tomadas en campo. Paso "
@@ -130,6 +155,13 @@ register(
                 tooltip="Abscisa de la primera marca. Las trazas anteriores quedan con distancia "
                 "negativa si el registro empezó antes de la marca.",
                 visible_if=("mode", ("marks",)),
+            ),
+            ParamSpec(
+                "gps_smooth", "Suavizado del GPS", "int", 5, unit="trazas", minimum=1, maximum=500, step=1,
+                typical="5 – 20 trazas",
+                tooltip="Promedio móvil de las posiciones antes de medir la distancia: evita que el "
+                "ruido del GPS (y las trazas detenidas) alarguen el perfil.",
+                visible_if=("mode", ("gps",)),
             ),
             ParamSpec(
                 "dx_m", "Espaciamiento entre trazas", "float", 0.02, unit="m",

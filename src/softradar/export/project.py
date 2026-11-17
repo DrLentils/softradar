@@ -163,6 +163,10 @@ def load_project(path: str, cache_dir: str | None = None) -> LoadedProject:
 def apply_overrides(rg: Radargram, overrides: dict[str, Any]) -> Radargram:
     """Correcciones de adquisición del usuario (velocidad, frecuencia, trazas por metro)."""
     changes: dict[str, Any] = {}
+    if overrides.get("dt_ns") and abs(float(overrides["dt_ns"]) - rg.dt_ns) > 1e-12:
+        f = float(overrides["dt_ns"]) / rg.dt_ns
+        changes["dt_ns"] = float(overrides["dt_ns"])
+        changes["t0_ns"] = rg.t0_ns * f  # el tiempo cero sigue en la misma muestra
     if overrides.get("v_m_ns"):
         changes["v_m_ns"] = float(overrides["v_m_ns"])
     if "antenna_mhz" in overrides:

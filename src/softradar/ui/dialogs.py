@@ -39,7 +39,12 @@ class HeaderDialog(QDialog):
         self.setWindowTitle("Encabezado del archivo")
         self.resize(560, 680)
         lay = QVBoxLayout(self)
-        rows = header_summary(rg) if rg.header else [("Archivo", rg.source_path)]
+        if rg.header.get("summary"):
+            rows = list(rg.header["summary"])
+        elif rg.header.get("rh_tag") is not None:
+            rows = header_summary(rg)
+        else:
+            rows = [("Archivo", rg.source_path)]
         table = QTableWidget(len(rows), 2)
         table.setHorizontalHeaderLabels(["Campo", "Valor"])
         table.verticalHeader().setVisible(False)
@@ -82,6 +87,14 @@ class HeaderDialog(QDialog):
         self.spm.setValue(spm0)
         self.spm.setToolTip("Trazas por metro (rueda odométrica). 0 = sin calibrar: el eje "
                             "horizontal se muestra en número de traza.")
+        self.dt = LocaleDoubleSpinBox()
+        self.dt.setRange(0.0001, 1000)
+        self.dt.setDecimals(4)
+        self.dt.setSuffix(" ns")
+        self.dt.setValue(rg.dt_ns)
+        self.dt.setToolTip("Intervalo de muestreo. Corríjalo si el archivo lo indica en otra unidad (p. ej. SEG-Y "
+                           "con Δt en µs o ns en lugar de picosegundos) o si un ASCII no lo trae.")
+        form.addRow("Intervalo de muestreo:", self.dt)
         form.addRow("Constante dieléctrica (εr):", self.epsr)
         form.addRow("Velocidad:", self.vel)
         form.addRow("Frecuencia de antena:", self.freq)
@@ -109,6 +122,7 @@ class HeaderDialog(QDialog):
             "v_m_ns": self.vel.value(),
             "antenna_mhz": self.freq.value() or None,
             "spm": self.spm.value(),
+            "dt_ns": self.dt.value(),
         }
 
 
@@ -319,3 +333,77 @@ class ExportPointsDialog(QDialog):
         return {"crs": self.cb_crs.currentData(), "add_wgs84": self.ck_wgs.isChecked(),
                 "excel_es": self.ck_excel.isChecked(), "mode": self.cb_mode.currentData(),
                 "text_height": self.text_h.value(), "track": self.track.isChecked() and self.track.isEnabled()}
+
+
+# ---------------------------------------------------------------------------------- importar ASCII
+
+class AsciiImportDialog(QDialog):
+    """Opciones para leer un radargrama en texto, con vista previa de las primeras líneas."""
+
+    def __init__(self, path: str, parent=None) -> None:
+        import os
+
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        from softradar.io.ascii import LAYOUTS, load_table
+
+        super().__init__(parent)
+        self.setWindowTitle(f"Importar texto — {os.path.basename(path)}")
+        self.resize(640, 560)
+        lay = QVBoxLayout(self)
+        prev = QPlainTextEdit()
+        prev.setReadOnly(True)
+        prev.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            prev.setPlainText("".join(f.readline() for _ in range(15)))
+        lay.addWidget(QLabel("Primeras líneas del archivo:"))
+        lay.addWidget(prev, 1)
+        try:
+            arr, meta = load_table(path)
+            info = f"Tabla de {arr.shape[0]} filas × {arr.shape[1]} columnas."
+            if meta:
+                info += " Metadatos: " + ", ".join(f"{k} = {v:g}" for k, v in meta.items())
+        except Exception as exc:  # noqa: BLE001
+            arr, meta, info = None, {}, f"No se pudo leer la tabla: {exc}"
+        self.info = QLabel(info)
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        form = QFormLayout()
+        self.layout_cb = QComboBox()
+        for k, v in LAYOUTS.items():
+            self.layout_cb.addItem(v, k)
+        self.dt = LocaleDoubleSpinBox()
+        self.dt.setRange(0.0001, 1000)
+        self.dt.setDecimals(4)
+        self.dt.setSuffix(" ns")
+        self.dt.setValue(meta.get("dt_ns", meta.get("dt", 0.1)))
+        self.dx = LocaleDoubleSpinBox()
+        self.dx.setRange(0, 1000)
+        self.dx.setDecimals(4)
+        self.dx.setSuffix(" m")
+        self.dx.setSpecialValueText("Sin calibrar (n.º de traza)")
+        self.dx.setValue(meta.get("dx_m", meta.get("dx", 0.0)))
+        self.t0 = LocaleDoubleSpinBox()
+        self.t0.setRange(-10000, 10000)
+        self.t0.setDecimals(3)
+        self.t0.setSuffix(" ns")
+        self.t0.setValue(meta.get("t0_ns", 0.0))
+        self.freq = LocaleDoubleSpinBox()
+        self.freq.setRange(0, 10000)
+        self.freq.setDecimals(0)
+        self.freq.setSuffix(" MHz")
+        self.freq.setSpecialValueText("Desconocida")
+        self.freq.setValue(meta.get("antenna_mhz", 0.0))
+        form.addRow("Organización:", self.layout_cb)
+        form.addRow("Intervalo de muestreo:", self.dt)
+        form.addRow("Distancia entre trazas:", self.dx)
+        form.addRow("Tiempo de la primera muestra:", self.t0)
+        form.addRow("Frecuencia de antena:", self.freq)
+        lay.addLayout(form)
+        lay.addWidget(QLabel("Con «Tres columnas», distancia y tiempo salen del propio archivo."))
+        lay.addWidget(_buttons(self, "Importar"))
+
+    def options(self) -> dict:
+        return {"layout": self.layout_cb.currentData(), "dt_ns": self.dt.value(), "dx_m": self.dx.value(),
+                "t0_ns": self.t0.value(), "antenna_mhz": self.freq.value() or None}

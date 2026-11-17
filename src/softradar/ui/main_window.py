@@ -30,7 +30,7 @@ from softradar.core.fmt import fmt_num
 from softradar.core.model import Radargram
 from softradar.export.figure import FigureOptions, export_figure
 from softradar.export.project import PROJECT_EXT
-from softradar.io.registry import file_filter, read_any
+from softradar.io.registry import file_filter, is_ascii, read_any, resolve_data_path
 from softradar.processing.bandpass import amplitude_spectrum
 from softradar.processing.base import get_step
 from softradar.processing.templates import (
@@ -47,7 +47,7 @@ from softradar.processing.templates import (
     user_templates_dir,
 )
 from softradar.ui.batch_dialog import BatchDialog
-from softradar.ui.dialogs import ExportDialog, HeaderDialog
+from softradar.ui.dialogs import AsciiImportDialog, ExportDialog, HeaderDialog
 from softradar.ui.flow_panel import FlowPanel, build_add_menu
 from softradar.ui.help_window import HelpWindow
 from softradar.ui.interpretation import InterpretationMixin
@@ -187,7 +187,9 @@ class MainWindow(InterpretationMixin, QMainWindow):
         self.act_marks.toggled.connect(self.view.set_show_marks)
         act_reset = QAction("Restablecer zoom", self, shortcut="Ctrl+R")
         act_reset.triggered.connect(self.view.reset_view)
-        for a in (self.act_original, self.act_marks, act_reset):
+        self.act_map = QAction("Mapa del recorrido (GPS)…", self)
+        self.act_map.triggered.connect(self.show_track_map)
+        for a in (self.act_original, self.act_marks, act_reset, self.act_map):
             m_view.addAction(a)
         m_view.addSeparator()
         self.view_mode_group = QActionGroup(self)
@@ -286,6 +288,7 @@ class MainWindow(InterpretationMixin, QMainWindow):
                   self.act_georef, *self.exp_actions.values(), *self.tool_actions.values()):
             a.setEnabled(has)
         self.act_ungeoref.setEnabled(has and self.georef is not None)
+        self.act_map.setEnabled(has)
         self.analysis.setEnabled(has)
         self.menu_templates.setEnabled(has)
         self.menu_add.setEnabled(has)
@@ -309,9 +312,24 @@ class MainWindow(InterpretationMixin, QMainWindow):
         """Abre un radargrama. ``keep_state``: lo usa la apertura de proyectos (no reinicia nada)."""
         if path.lower().endswith(PROJECT_EXT):
             return self.open_project(path)
+        path = resolve_data_path(path)
+        ascii_opts = None
+        if is_ascii(path):
+            if keep_state and self.overrides.get("ascii"):
+                ascii_opts = self.overrides["ascii"]
+            else:
+                dlg = AsciiImportDialog(path, self)
+                if not dlg.exec():
+                    return False
+                ascii_opts = dlg.options()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            chans = read_any(path)
+            if ascii_opts is not None:
+                from softradar.io.ascii import AsciiOptions, read_ascii
+
+                chans = read_ascii(path, AsciiOptions(**ascii_opts))
+            else:
+                chans = read_any(path)
         except Exception as exc:  # noqa: BLE001
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "No se pudo abrir el archivo", f"{os.path.basename(path)}\n\n{exc}")
@@ -323,6 +341,8 @@ class MainWindow(InterpretationMixin, QMainWindow):
         if not keep_state:
             # archivo nuevo: correcciones, georreferenciación e interpretación empiezan vacías
             self.overrides, self.georef, self.project_path = {}, None, None
+            if ascii_opts is not None:
+                self.overrides["ascii"] = ascii_opts
             self._extra_dirty = False
             self.analysis.set_state(PickSet(), [])
         self.cb_channel.blockSignals(True)
@@ -376,7 +396,8 @@ class MainWindow(InterpretationMixin, QMainWindow):
         dlg = HeaderDialog(self.source, self)
         if dlg.exec():
             v = dlg.values()
-            self.overrides.update({"v_m_ns": v["v_m_ns"], "antenna_mhz": v["antenna_mhz"], "spm": v["spm"]})
+            self.overrides.update({"v_m_ns": v["v_m_ns"], "antenna_mhz": v["antenna_mhz"], "spm": v["spm"],
+                                   "dt_ns": v["dt_ns"]})
             self._mark_dirty()
             self._rebuild_source(reset_view=True)
 

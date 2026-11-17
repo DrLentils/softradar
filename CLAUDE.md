@@ -34,7 +34,11 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
 
 ## Arquitectura (`src/softradar/`)
 - `core/`: `model.py` (Radargram: data float32 [muestras × trazas], dt_ns, x_m, marcas, gps, encabezado, t0_ns, v_m_ns) y `params.py` (ParamSpec: nombre, etiqueta_es, unidad, mín, máx, típico, tooltip_es; fuente única de la UI y la ayuda).
-- `io/`: lectores por extensión (`dzt`, `dzg`, `dt1`, `rd3`, `segy`, `ascii`) y `dzt_writer` para pruebas.
+- `io/`: lectores por extensión (`dzt`+`dzg`, `dt1`, `mala` (rd3/rd7), `segy`, `ascii`), `gps.py` (NMEA,
+  .GPS, .COR, `track_from_points`, `actual_name` para mayúsculas en macOS) y `registry.py` (extensiones;
+  elegir .HD/.RAD abre el archivo de datos). Cada lector deja `header["summary"]` (filas en español) y
+  `header["warnings"]`; los escritores (`write_dt1`, `write_mala`, `write_segy`, `write_ascii`) sirven a
+  pruebas y exportación.
 - `processing/`: un Step por filtro con `apply(rg) -> rg` **pura**, más `flow.py` (lista de pasos con caché por prefijo),
   `traces.py` (cambios del eje de trazas que mantienen x_m/marcas/GPS coherentes: todo paso que cambie
   trazas debe usarlo), `templates.py` (plantillas .srflow) y `batch.py` (lote, sin Qt).
@@ -107,7 +111,14 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
       (objetos/horizontes, ajuste al pico, polaridad fija en horizontes), georreferenciación manual por
       inicio/fin, CSV/KMZ/DXF con CTM12 por defecto, proyecto .srproj (con copia opcional del original).
       178 pruebas. **Pendiente: visto bueno.**
-- [ ] Fase 4 — siguiente (tras visto bueno de la Fase 3).
+- [x] Fase 3 aprobada por el usuario (2026-11-17).
+- [x] Fase 4 (2026-11-17): lectores DT1/HD (+.GPS, topografía), RD3/RD7/RAD (+.COR), SEG-Y propio (lector y
+      escritor; Δt en ps), ASCII (matriz o x-t-amplitud, con diálogo); filtros F-K, deconvolución (Wiener
+      predictiva/espiga), atributos de Hilbert, corrección topográfica (tiempo o profundidad, cota de
+      referencia); distancia por GPS; mapa del recorrido; exportación de datos procesados (SEG-Y/ASCII).
+      220 pruebas. DT1/RD3/RD7 verificados contra GPRPy; SEG-Y solo contra la especificación (no hay
+      archivos reales ni lector independiente). **Pendiente: visto bueno.**
+- [ ] Fase 5 — siguiente (tras visto bueno de la Fase 4).
 - [ ] Fases 2 a 5.
 
 ## Comandos
@@ -121,6 +132,11 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
 
 ## Notas técnicas
+- SEG-Y en GPR: Δt del encabezado se interpreta en picosegundos (advertencia); el usuario lo corrige con
+  el override `dt_ns` (Archivo → Encabezado), que también reescala `t0_ns`.
+- Deconvolución: ventana de diseño Tukey 10 % (una Hann completa deforma la autocorrelación).
+- `Radargram.datum_m`: cota de referencia tras la corrección topográfica; `records()` calcula la cota
+  de los picks como datum − z.
 - Numba: `__main__` fija `NUMBA_CACHE_DIR` en la carpeta de datos del usuario (el .app no es escribible).
   La primera migración Kirchhoff compila (~2 s); luego queda en caché.
 - Pruebas: `tests/conftest.py` responde automáticamente los QMessageBox (un modal colgaría pytest).

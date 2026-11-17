@@ -198,8 +198,16 @@ def _sections() -> list[Section]:
         "exportadas se actualizan. Si cambia el tiempo cero o la distancia en el flujo, los picks ya "
         "marcados no se mueven: haga la interpretación con el flujo definitivo.",
     )))
-    s.append(Section("georref", "Georreferenciación", _p(
-        "Si existe un archivo .DZG junto al .DZT, cada traza toma su posición GPS. Para perfiles sin GPS "
+    s.append(Section("georref", "GPS y georreferenciación", _p(
+        "Si junto al archivo de datos existe su archivo de posiciones (.DZG de GSSI, .GPS de pulseEKKO o .COR "
+        "de MALÅ) cada traza toma su posición, interpolada entre las lecturas del GPS. <i>Ver → Mapa del "
+        "recorrido</i> muestra el perfil en planta (CTM12) con las marcas y los picks.",
+        "<b>Distancia desde el GPS</b>: en «Normalización de distancia», el modo «Por GPS» mide la distancia "
+        "recorrida (suavizando el ruido del receptor y descartando las trazas tomadas sin avanzar) y "
+        "remuestrea a paso constante. Útil cuando no hubo rueda odométrica.",
+        "<b>Corrección topográfica</b>: usa la elevación del GPS (o la topografía del .DT1, o una tabla de "
+        "nivelación) para llevar todas las trazas a una cota de referencia.",
+        "Para perfiles sin GPS "
         "use <i>Archivo → Georreferenciar perfil…</i>: indique las coordenadas del inicio y del fin del "
         "perfil (levantado en línea recta) en CTM12, UTM o WGS84, y opcionalmente la elevación del "
         "terreno. El diálogo compara la longitud de la recta con la del perfil: una diferencia mayor "
@@ -220,6 +228,12 @@ def _sections() -> list[Section]:
         "<b>Origen Nacional CTM12</b> (MAGNA-SIRGAS, EPSG:9377) es el sistema oficial del IGAC "
         "(Resolución 471 de 2020). <b>UTM</b> se elige automáticamente según la longitud (Colombia: "
         "zonas 17 a 19 Norte).",
+    )))
+    s.append(Section("datos", "Exportación de datos procesados", _p(
+        "<i>Archivo → Exportar datos procesados</i> guarda el resultado del flujo para otros programas: "
+        "<b>SEG-Y</b> rev. 1 (IEEE float; Δt en picosegundos; coordenadas en segundos de arco si hay GPS o "
+        "distancia del perfil si no) o <b>texto</b> (matriz con metadatos «# dt_ns = …» que SoftRadar vuelve "
+        "a leer exactamente).",
     )))
     s.append(Section("proyectos", "Proyectos (.srproj)", _p(
         f"<i>Archivo → Guardar proyecto</i> ({MOD}S) guarda en un solo archivo el flujo, las correcciones "
@@ -253,9 +267,22 @@ def _sections() -> list[Section]:
         "con sus parámetros, para que el procesamiento sea reproducible.",
     )))
 
-    s.append(Section("formatos", "Formatos de archivo", _p(
-        "<b>GSSI .DZT</b> (SIR 3000, SIR 4000, StructureScan y compatibles), de 8, 16 o 32 bits y "
-        "multicanal. Si existe un .DZG con el mismo nombre se leen las posiciones GPS.",
+    s.append(Section("formatos", "Formatos de archivo", _table(("Equipo / formato", "Archivos", "GPS"), [
+        ("GSSI (SIR 3000, SIR 4000, StructureScan)", ".DZT (8, 16 o 32 bits, multicanal)", ".DZG"),
+        ("Sensors & Software (pulseEKKO, Noggin)", ".DT1 + .HD (puede abrir cualquiera de los dos)",
+         ".GPS; topografía del .DT1"),
+        ("MALÅ (ProEx, RAMAC, GX)", ".RD3 (16 bits) o .RD7 (32 bits) + .RAD", ".COR"),
+        ("SEG-Y (exportación de otros programas)", ".SGY / .SEGY (IBM, IEEE, enteros; big o little-endian)",
+         "Coordenadas del encabezado de traza"),
+        ("Texto", ".TXT, .ASC, .DAT, .CSV (matriz o distancia-tiempo-amplitud)", "—"),
+    ]) + _p(
+        "<b>SEG-Y en GPR</b>: el campo de intervalo de muestreo está en µs en el estándar, insuficiente para "
+        "GPR; por convención se interpreta en <b>picosegundos</b> (se advierte en el encabezado). Si el "
+        "radargrama queda estirado o comprimido, corrija el intervalo en <i>Archivo → Encabezado</i>.",
+        "<b>Texto</b>: al abrirlo se muestra una vista previa para indicar la organización (muestras en filas "
+        "o en columnas, o tres columnas distancia-tiempo-amplitud), el intervalo de muestreo y la distancia "
+        "entre trazas. Admite «;», tabulación, «,» o espacios y coma decimal. Las opciones se guardan en el "
+        "proyecto.",
         "Si el encabezado tiene valores no estándar pero los datos son coherentes, el archivo se abre y "
         "se informa una <b>advertencia</b> (barra de estado y <i>Archivo → Encabezado</i>). Solo se "
         "rechazan archivos con valores físicamente imposibles (bits por muestra, número de muestras, "
@@ -302,6 +329,10 @@ def _sections() -> list[Section]:
         ("Migración", "Proceso que colapsa las hipérbolas de difracción en su ápice y ubica los reflectores "
          "inclinados en su posición real."),
         ("Cota", "Elevación de un punto: elevación del terreno menos la profundidad."),
+        ("F-K", "Dominio frecuencia–número de onda: cada pendiente del radargrama es una recta por el origen."),
+        ("Deconvolución", "Filtro que intenta deshacer el efecto de la ondícula (resolución) o de las "
+         "reverberaciones (predictiva)."),
+        ("Envolvente", "Amplitud instantánea de la traza analítica (Hilbert): energía sin oscilación."),
         ("CTM12", "Origen Nacional, proyección cartográfica única de Colombia (MAGNA-SIRGAS, EPSG:9377)."),
         ("Onda directa", "Señal que viaja de la antena emisora a la receptora por aire y superficie."),
         ("εr", "Constante dieléctrica relativa (permitividad relativa) del medio."),

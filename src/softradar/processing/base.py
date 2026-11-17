@@ -130,9 +130,10 @@ def get_step(step_id: str) -> StepDef:
 
 # Orden recomendado de aplicación (menús y manual); los pasos no listados van al final.
 STEP_ORDER = (
-    "time_zero", "profile_edit", "distance", "dewow", "background", "bandpass", "stack",
+    "time_zero", "profile_edit", "distance", "dewow", "background", "topo_correction",
+    "bandpass", "fk_filter", "deconvolution", "stack",
     "gain_sec", "gain_agc", "gain_linear", "gain_power", "gain_points",
-    "migration_kirchhoff", "migration_stolt", "depth_conversion",
+    "migration_kirchhoff", "migration_stolt", "depth_conversion", "hilbert",
 )
 
 
@@ -147,11 +148,15 @@ def _ensure_loaded() -> None:
     from softradar.processing import (  # noqa: F401
         background,
         bandpass,
+        decon,
         depth,
         dewow,
         distance,
+        fk,
         gain,
+        hilbert,
         migration,
         stack,
         timezero,
+        topo,
     )

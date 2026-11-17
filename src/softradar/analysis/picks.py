@@ -219,5 +219,7 @@ def records(picks: PickSet, rg: Radargram, hyperbolas=(), include_hidden: bool =
         if pos is not None:
             lon, lat, el = float(pos[0][i]), float(pos[1][i]), float(pos[2][i])
             el = el if np.isfinite(el) else None
+        if rg.has_datum:  # tras la corrección topográfica la profundidad se mide desde la cota de referencia
+            el = float(rg.datum_m)
         out.append(PointRecord(*r[:9], lon=lon, lat=lat, elev_m=el, note=r[9]))
     return out
