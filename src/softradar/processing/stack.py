@@ -62,5 +62,6 @@ register(
             ),
         ),
         func=_run,
+        depth_ok=True,
     )
 )

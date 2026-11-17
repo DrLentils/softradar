@@ -146,9 +146,9 @@ class ParamPanel(QWidget):
             w = QWidget()
             h = QHBoxLayout(w)
             h.setContentsMargins(0, 0, 0, 0)
-            lbl = QLabel(self._points_text(value))
+            lbl = QLabel(self._points_text(value, p))
             lbl.setWordWrap(True)
-            btn = QPushButton("Editar curva…")
+            btn = QPushButton("Editar tabla…" if p.editor == "table" else "Editar curva…")
             btn.clicked.connect(lambda _=False, n=p.name, lb=lbl: self._edit_points(n, lb))
             h.addWidget(lbl, 1)
             h.addWidget(btn)
@@ -157,10 +157,24 @@ class ParamPanel(QWidget):
         return w
 
     @staticmethod
-    def _points_text(pts) -> str:
+    def _points_text(pts, spec: ParamSpec | None = None) -> str:
+        if spec is not None and spec.editor == "table":
+            u = [x.strip() for x in spec.unit.split(",")] + ["", ""]
+            d0, d1 = spec.point_decimals
+            return " · ".join(f"{fmt_num(a, d0)} {u[0]}: {fmt_num(b, d1)} {u[1]}" for a, b in pts)
         return " · ".join(f"{fmt_num(t, 1)} ns: {fmt_num(g, 1)} dB" for t, g in pts)
 
     def _edit_points(self, name: str, label: QLabel) -> None:
+        spec = self.step.spec(name)
+        if spec.editor == "table":
+            from softradar.ui.table_editor import PointsTableDialog
+
+            dlg = PointsTableDialog(spec, self.params[name], self)
+            if dlg.exec():
+                pts = dlg.points()
+                label.setText(self._points_text(pts, spec))
+                self._set(name, pts)
+            return
         dlg = GainCurveDialog(self.params[name], self.rg, self)
         if dlg.exec():
             pts = dlg.points()

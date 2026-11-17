@@ -40,6 +40,16 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   trazas debe usarlo), `templates.py` (plantillas .srflow) y `batch.py` (lote, sin Qt).
   `base.STEP_ORDER` fija el orden de menús y manual: agregar ahí cada paso nuevo.
 - `help/manual.py`: manual HTML generado desde StepDef/ParamSpec y plantillas (sin Qt).
+- `analysis/`: `hyperbola.py` (modelo con radio, ajuste lineal t² + mínimos cuadrados), `picks.py` (PickSet,
+  ajuste al pico, `records()` = filas de exportación), `georef.py` (perfil recto inicio/fin).
+- `export/`: `crs.py` (CTM12/WGS84/UTM), `points.py` (CSV/KMZ/DXF), `project.py` (.srproj), `figure.py`.
+- `ui/interpretation.py`: clase mixta de MainWindow (herramientas, georreferenciación, exportaciones,
+  proyecto); `ui/analysis_panel.py` (pestañas Hipérbolas/Picks; comparte la pila de deshacer del flujo).
+- Dominio vertical: `Radargram.domain` = time|depth. Presentación usa `y_axis/dy/y0/y_label`; `t_ns` lanza
+  error en profundidad. Los pasos de tiempo tienen `depth_ok=False` y fallan tras «Conversión a profundidad».
+- Picks en coordenadas del resultado del flujo (x_m, t_ns o z_m); su z se calcula con la v vigente.
+- MainWindow guarda `raw_channels` + `overrides` + `georef`; `_rebuild_source()` los combina. Nunca
+  modificar `channels` directamente.
 - `analysis/`: ajuste de hipérbolas y picks.
 - `export/`: figuras (matplotlib), CSV, KMZ, DXF, proyecto `.srproj` (zip con manifest JSON).
 - `ui/`: ventanas, visor, panel de flujo (QUndoStack), panel de parámetros generado desde ParamSpec, worker en hilo.
@@ -91,7 +101,13 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
       arrastrar pasos, plantillas de fábrica y de usuario (.srflow), lote con registro CSV, manual (F1),
       wiggle en visor y figura, apilamiento, normalización de distancia por marcas / paso constante,
       recorte e inversión del perfil. 136 pruebas. **Pendiente: visto bueno.**
-- [ ] Fase 3 — siguiente (tras visto bueno de la Fase 2).
+- [x] Fase 2 aprobada por el usuario (2026-11-17).
+- [x] Fase 3 (2026-11-17): hipérbolas (ajuste por puntos o ápice+v, radio, media ponderada), migración
+      Kirchhoff (Numba, peso cos²) y Stolt, conversión a profundidad (constante o capas), picking por capas
+      (objetos/horizontes, ajuste al pico, polaridad fija en horizontes), georreferenciación manual por
+      inicio/fin, CSV/KMZ/DXF con CTM12 por defecto, proyecto .srproj (con copia opcional del original).
+      178 pruebas. **Pendiente: visto bueno.**
+- [ ] Fase 4 — siguiente (tras visto bueno de la Fase 3).
 - [ ] Fases 2 a 5.
 
 ## Comandos
@@ -105,6 +121,10 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
 
 ## Notas técnicas
+- Numba: `__main__` fija `NUMBA_CACHE_DIR` en la carpeta de datos del usuario (el .app no es escribible).
+  La primera migración Kirchhoff compila (~2 s); luego queda en caché.
+- Pruebas: `tests/conftest.py` responde automáticamente los QMessageBox (un modal colgaría pytest).
+  Los scripts manuales de verificación deben salir con `os._exit` o marcar el proyecto como guardado.
 - DZT: `rh_tag` no se valida (el SIR 3000 de campo escribe 0x0700; solo advertencia en el registro y en
   Encabezado). Se rechaza por criterios físicos: bits ∈ {8,16,32}, 4 ≤ muestras ≤ 32768, canales ≤ 16,
   0 < rango ≤ 100 000 ns, al menos una traza completa; bytes sobrantes al final → advertencia.

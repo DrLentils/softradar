@@ -25,13 +25,19 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
     (f"{MOD}0", "Alternar entre datos originales y procesados"),
     (f"{MOD}R", "Restablecer el zoom"),
     (f"{MOD}L", "Procesamiento por lote"),
+    (f"{MOD}S", "Guardar proyecto (.srproj)"),
+    (f"⇧{MOD}S", "Guardar proyecto como…"),
+    ("V / Esc", "Herramienta Navegar (zoom y desplazamiento)"),
+    ("P", "Herramienta Picking (clic agrega, clic derecho borra)"),
+    ("H", "Herramienta Hipérbola (velocidad, εr, profundidad)"),
     ("F1", "Abrir este manual (en la sección del paso seleccionado)"),
     (f"{MOD}Q", "Salir"),
     ("Rueda del ratón", "Zoom sobre el radargrama (arrastrar = desplazar)"),
     ("Arrastrar un paso", "Cambiar el orden del flujo"),
 )
 
-CATEGORY_ORDER = ("Correcciones básicas", "Trazas y distancia", "Filtros de frecuencia", "Ganancias")
+CATEGORY_ORDER = ("Correcciones básicas", "Trazas y distancia", "Filtros de frecuencia", "Ganancias",
+                  "Migración")
 
 
 @dataclass(frozen=True)
@@ -165,6 +171,69 @@ def _sections() -> list[Section]:
         "manual o un recorte en distancia valen igual para todos.",
     )))
 
+    s.append(Section("hiperbolas", "Hipérbolas: velocidad, εr y profundidad", _p(
+        "Un objeto pequeño (tubería, varilla, piedra) produce una hipérbola: su forma depende solo de la "
+        "velocidad del medio por encima del objeto. Ajustarla da la <b>velocidad</b>, la <b>constante "
+        "dieléctrica</b> (εr = (c/v)²) y la <b>profundidad</b> al techo del objeto (z = v·t0/2).",
+        "Active la herramienta <b>Hipérbola (H)</b>. En <i>Ajuste por puntos</i> marque 3 o más puntos "
+        "sobre ambas ramas (el clic se ajusta al pico de amplitud; clic derecho quita el punto más "
+        "cercano): la curva se ajusta por mínimos cuadrados y se informa el error RMS. En <i>Ápice y "
+        "velocidad</i> haga clic en el ápice y cambie la velocidad o εr hasta que la curva calce.",
+        "Para tuberías indique el <b>radio</b>: suponer un reflector puntual sobrestima la velocidad "
+        "(unos 3 % para un tubo de 10 cm de diámetro a 0,6 m). Guarde cada medición; la tabla muestra "
+        "la <b>velocidad media ponderada</b> (las de menor error pesan más) y su dispersión.",
+        "<b>Usar esta velocidad</b> la aplica al radargrama: eje de profundidad, profundidad de los picks "
+        "y valor sugerido de migración y conversión a profundidad. Corrija antes el tiempo cero: si no, "
+        "las profundidades quedan desplazadas.",
+    )))
+    s.append(Section("picking", "Picking e interpretación", _p(
+        "La interpretación se organiza en <b>capas</b>: de <i>objetos puntuales</i> (tuberías, anomalías) "
+        "o de <i>horizontes</i> (techo de una capa, nivel freático, losa), cada una con su color. Con la "
+        "herramienta <b>Picking (P)</b>, clic izquierdo agrega un pick a la capa seleccionada y clic "
+        "derecho borra el más cercano. Todo se puede deshacer.",
+        "El clic se ajusta al extremo de amplitud más cercano (± medio período de la antena) para que los "
+        "picks sean reproducibles; elija pico positivo, negativo, |amplitud| o sin ajuste.",
+        "Los picks se hacen sobre el <b>resultado del flujo</b> (no sobre «Original»). Su profundidad se "
+        "calcula con la velocidad vigente: si después mide una velocidad mejor, las profundidades "
+        "exportadas se actualizan. Si cambia el tiempo cero o la distancia en el flujo, los picks ya "
+        "marcados no se mueven: haga la interpretación con el flujo definitivo.",
+    )))
+    s.append(Section("georref", "Georreferenciación", _p(
+        "Si existe un archivo .DZG junto al .DZT, cada traza toma su posición GPS. Para perfiles sin GPS "
+        "use <i>Archivo → Georreferenciar perfil…</i>: indique las coordenadas del inicio y del fin del "
+        "perfil (levantado en línea recta) en CTM12, UTM o WGS84, y opcionalmente la elevación del "
+        "terreno. El diálogo compara la longitud de la recta con la del perfil: una diferencia mayor "
+        "al 5 % indica coordenadas erradas o distancia mal calibrada.",
+    )))
+    s.append(Section("coordenadas", "Exportación de la interpretación (CSV, KMZ, DXF)", _p(
+        "<i>Archivo → Exportar interpretación</i> exporta los picks de las capas visibles y las hipérbolas "
+        "guardadas, con distancia, tiempo, profundidad, amplitud y velocidad. Con coordenadas se agregan "
+        "Este/Norte, elevación del terreno y <b>cota</b> (elevación − profundidad).",
+    ) + _table(("Formato", "Sistema por defecto", "Notas"), [
+        ("CSV", "CTM12 (EPSG:9377)", "Formato Excel Colombia («;» y coma decimal) o estándar para SIG; "
+         "columnas WGS84 opcionales; recorrido del perfil opcional."),
+        ("KMZ", "WGS84 (obligatorio en KML)", "Cada punto lleva como atributos sus coordenadas CTM12 o UTM, "
+         "profundidad y cota. Los horizontes se dibujan como líneas."),
+        ("DXF", "CTM12 (EPSG:9377)", "Planta: X/Y = Este/Norte, Z = cota (o −profundidad). Sección: "
+         "X = distancia, Y = −profundidad (no requiere coordenadas). Una capa de AutoCAD por capa de picks."),
+    ]) + _p(
+        "<b>Origen Nacional CTM12</b> (MAGNA-SIRGAS, EPSG:9377) es el sistema oficial del IGAC "
+        "(Resolución 471 de 2020). <b>UTM</b> se elige automáticamente según la longitud (Colombia: "
+        "zonas 17 a 19 Norte).",
+    )))
+    s.append(Section("proyectos", "Proyectos (.srproj)", _p(
+        f"<i>Archivo → Guardar proyecto</i> ({MOD}S) guarda en un solo archivo el flujo, las correcciones "
+        "de adquisición (velocidad, frecuencia, trazas por metro), la georreferenciación, la presentación, "
+        "los picks y las hipérbolas. Nunca guarda datos procesados: al abrirlo se recalcula todo desde el "
+        "original, que se identifica por su huella SHA-256.",
+        "Con <i>Incluir los datos originales al guardar</i> (activado por defecto, hasta 200 MB) el proyecto "
+        "lleva una copia del archivo de campo y su GPS: se puede enviar y abrir en otro equipo. Sin la "
+        "copia, el original se busca en su ruta, junto al proyecto o donde usted indique; si cambió desde "
+        "que se guardó el proyecto, se advierte.",
+        "El título de la ventana muestra • cuando hay cambios sin guardar; al cerrar o abrir otro "
+        "archivo se ofrece guardar.",
+    )))
+
     s.append(Section("visualizacion", "Visualización", _p(
         "<b>Paleta</b>: gris para informes; las divergentes (sísmica, rojo-azul) distinguen la polaridad.",
         "<b>Recorte (clip)</b>: percentil de amplitud que satura el color. Valores menores aumentan el "
@@ -191,7 +260,8 @@ def _sections() -> list[Section]:
         "se informa una <b>advertencia</b> (barra de estado y <i>Archivo → Encabezado</i>). Solo se "
         "rechazan archivos con valores físicamente imposibles (bits por muestra, número de muestras, "
         "rango de tiempo) o sin ninguna traza completa.",
-        "<b>.srflow</b>: plantilla de flujo (JSON legible).",
+        "<b>.srflow</b>: plantilla de flujo (JSON legible). <b>.srproj</b>: proyecto (zip con manifest JSON "
+        "y, opcionalmente, los datos originales).",
     )))
 
     s.append(Section("atajos", "Atajos de teclado", _table(
@@ -210,6 +280,13 @@ def _sections() -> list[Section]:
          "usuario: use el modo «Paso constante» o defina trazas por metro en el encabezado."),
         ("Advertencia «Etiqueta de encabezado no estándar»", "Algunos equipos (p. ej. SIR 3000) escriben "
          "una etiqueta distinta; los datos se leen correctamente."),
+        ("Las hipérbolas no colapsan al migrar", "Velocidad incorrecta: «sonrisas» = velocidad baja; cruces "
+         "en X = velocidad alta. Mídala con la herramienta Hipérbola. La distancia debe estar calibrada y con "
+         "espaciamiento constante (Normalización de distancia)."),
+        ("«… trabaja en tiempo: colóquelo antes de Conversión a profundidad»", "La conversión a profundidad "
+         "debe ser el último paso (solo admite después apilamiento o distancia)."),
+        ("El KMZ o el DXF en planta no están disponibles", "El perfil no tiene coordenadas: cargue el .DZG "
+         "o use Archivo → Georreferenciar perfil."),
         ("El procesamiento tarda", "Desactive pasos costosos mientras ajusta los demás; el cálculo se "
          "hace en segundo plano y no bloquea la ventana."),
     ])))
@@ -222,6 +299,10 @@ def _sections() -> list[Section]:
         ("Dewow", "Eliminación de la deriva de baja frecuencia («wow») de cada traza."),
         ("Apilamiento (stack)", "Promedio de trazas vecinas para reducir el ruido aleatorio."),
         ("Wiggle", "Presentación de cada traza como curva de amplitud."),
+        ("Migración", "Proceso que colapsa las hipérbolas de difracción en su ápice y ubica los reflectores "
+         "inclinados en su posición real."),
+        ("Cota", "Elevación de un punto: elevación del terreno menos la profundidad."),
+        ("CTM12", "Origen Nacional, proyección cartográfica única de Colombia (MAGNA-SIRGAS, EPSG:9377)."),
         ("Onda directa", "Señal que viaja de la antena emisora a la receptora por aire y superficie."),
         ("εr", "Constante dieléctrica relativa (permitividad relativa) del medio."),
     ])))

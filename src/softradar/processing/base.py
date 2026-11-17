@@ -31,6 +31,7 @@ class StepDef:
     suggest: SuggestFunc | None = None  # valores iniciales según los datos (p. ej. frecuencia de antena)
     notes: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    depth_ok: bool = False    # True si también funciona sobre radargramas en profundidad
 
     def spec(self, name: str) -> ParamSpec:
         for p in self.params:
@@ -51,6 +52,10 @@ class StepDef:
         return out
 
     def apply(self, rg: Radargram, params: dict[str, Any]) -> Radargram:
+        if rg.is_depth and not self.depth_ok:
+            raise ValueError(
+                f"«{self.name}» trabaja en tiempo: colóquelo antes de «Conversión a profundidad»."
+            )
         return self.func(rg, self.validate(params))
 
     def describe(self, params: dict[str, Any]) -> str:
@@ -69,7 +74,10 @@ class StepDef:
             elif p.kind == "choice":
                 s = dict(p.choices).get(v, str(v))
             else:
-                s = "; ".join(f"{fmt_num(t, 1)} ns→{fmt_num(g, 1)} dB" for t, g in v)
+                u = [x.strip() for x in p.unit.split(",")] + ["", ""]
+                d0, d1 = p.point_decimals
+                s = "; ".join(f"{fmt_num(a, d0)} {u[0]}→{fmt_num(b, d1)} {u[1]}".replace("  ", " ")
+                              for a, b in v)
             parts.append(f"{p.label.lower()} {s}")
         return f"{self.name} ({', '.join(parts)})" if parts else self.name
 
@@ -124,6 +132,7 @@ def get_step(step_id: str) -> StepDef:
 STEP_ORDER = (
     "time_zero", "profile_edit", "distance", "dewow", "background", "bandpass", "stack",
     "gain_sec", "gain_agc", "gain_linear", "gain_power", "gain_points",
+    "migration_kirchhoff", "migration_stolt", "depth_conversion",
 )
 
 
@@ -138,9 +147,11 @@ def _ensure_loaded() -> None:
     from softradar.processing import (  # noqa: F401
         background,
         bandpass,
+        depth,
         dewow,
         distance,
         gain,
+        migration,
         stack,
         timezero,
     )

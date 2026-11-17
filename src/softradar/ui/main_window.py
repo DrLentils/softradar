@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 
-import numpy as np
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
@@ -25,10 +24,12 @@ from PySide6.QtWidgets import (
 )
 
 from softradar import APP_NAME, __version__
+from softradar.analysis.picks import PickSet
 from softradar.core.display import COLORMAPS, VIEW_MODES, DisplaySettings
 from softradar.core.fmt import fmt_num
 from softradar.core.model import Radargram
 from softradar.export.figure import FigureOptions, export_figure
+from softradar.export.project import PROJECT_EXT
 from softradar.io.registry import file_filter, read_any
 from softradar.processing.bandpass import amplitude_spectrum
 from softradar.processing.base import get_step
@@ -49,6 +50,7 @@ from softradar.ui.batch_dialog import BatchDialog
 from softradar.ui.dialogs import ExportDialog, HeaderDialog
 from softradar.ui.flow_panel import FlowPanel, build_add_menu
 from softradar.ui.help_window import HelpWindow
+from softradar.ui.interpretation import InterpretationMixin
 from softradar.ui.param_panel import ParamPanel
 from softradar.ui.radargram_view import RadargramView
 from softradar.ui.spectrum_view import SpectrumView
@@ -56,7 +58,7 @@ from softradar.ui.widgets import EmptyState, LocaleDoubleSpinBox, app_settings
 from softradar.ui.worker import ProcessingController
 
 
-class MainWindow(QMainWindow):
+class MainWindow(InterpretationMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -124,9 +126,11 @@ class MainWindow(QMainWindow):
         self.param_panel.paramsChanged.connect(self._on_params_changed)
         self.param_panel.helpRequested.connect(self.show_help)
         self.view.sigCursor.connect(self._on_cursor)
+        self._init_interpretation()
 
         self._build_actions()
         self._build_toolbar()
+        self._build_tools_toolbar()
         self._build_statusbar()
         self._update_enabled()
 
@@ -149,6 +153,7 @@ class MainWindow(QMainWindow):
         act_quit.triggered.connect(self.close)
         for a in (self.act_open, self.act_demo, None, self.act_header, self.act_export, None, act_quit):
             m_file.addSeparator() if a is None else m_file.addAction(a)
+        self._build_interpretation_actions(m_file)
 
         m_edit = mb.addMenu("&Edición")
         stack = self.flow_panel.undo_stack
@@ -277,8 +282,11 @@ class MainWindow(QMainWindow):
 
     def _update_enabled(self) -> None:
         has = self.source is not None
-        for a in (self.act_header, self.act_export, self.act_basic):
+        for a in (self.act_header, self.act_export, self.act_basic, self.act_save_project, self.act_save_as,
+                  self.act_georef, *self.exp_actions.values(), *self.tool_actions.values()):
             a.setEnabled(has)
+        self.act_ungeoref.setEnabled(has and self.georef is not None)
+        self.analysis.setEnabled(has)
         self.menu_templates.setEnabled(has)
         self.menu_add.setEnabled(has)
         self.flow_panel.setEnabled(has)
@@ -286,35 +294,52 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- archivos
     def open_dialog(self) -> None:
         start = self.settings.value("last_dir", os.path.expanduser("~"))
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir radargrama", start, file_filter())
-        if path:
+        filt = f"{file_filter()};;Proyecto SoftRadar (*{PROJECT_EXT})"
+        filt = filt.replace("Radargramas soportados (", f"Radargramas y proyectos (*{PROJECT_EXT} ", 1)
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir radargrama o proyecto", start, filt)
+        if not path:
+            return
+        if path.lower().endswith(PROJECT_EXT):
+            if self.maybe_save():
+                self.open_project(path)
+        elif self.maybe_save():
             self.open_file(path)
 
-    def open_file(self, path: str) -> None:
+    def open_file(self, path: str, keep_state: bool = False) -> bool:
+        """Abre un radargrama. ``keep_state``: lo usa la apertura de proyectos (no reinicia nada)."""
+        if path.lower().endswith(PROJECT_EXT):
+            return self.open_project(path)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             chans = read_any(path)
         except Exception as exc:  # noqa: BLE001
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "No se pudo abrir el archivo", f"{os.path.basename(path)}\n\n{exc}")
-            return
+            return False
         QApplication.restoreOverrideCursor()
         self.settings.setValue("last_dir", os.path.dirname(path))
-        self.channels = chans
+        self.raw_channels = list(chans)
+        self.channels = list(chans)
+        if not keep_state:
+            # archivo nuevo: correcciones, georreferenciación e interpretación empiezan vacías
+            self.overrides, self.georef, self.project_path = {}, None, None
+            self._extra_dirty = False
+            self.analysis.set_state(PickSet(), [])
         self.cb_channel.blockSignals(True)
         self.cb_channel.clear()
         for i in range(len(chans)):
             self.cb_channel.addItem(f"{i + 1}")
         self.cb_channel.blockSignals(False)
-        self._set_source(chans[0], reset_view=True)
+        self._rebuild_source(reset_view=True)
         gps = " · con GPS" if chans[0].gps is not None else ""
         n_warn = len(chans[0].header.get("warnings", []))
         if n_warn:
             gps += f" · {n_warn} advertencia(s) de encabezado (ver Archivo → Encabezado)"
-        self.setWindowTitle(f"{APP_NAME} — {os.path.basename(path)}")
+        self._update_title()
         self.statusBar().showMessage(
             f"Abierto {os.path.basename(path)}: {chans[0].n_traces:,} trazas × {chans[0].n_samples} muestras"
             .replace(",", ".") + gps, 8000)
+        return True
 
     def create_demo(self) -> None:
         from softradar.io.demo import write_demo_dzt
@@ -326,8 +351,9 @@ class MainWindow(QMainWindow):
             self.open_file(path)
 
     def _on_channel(self, idx: int) -> None:
-        if 0 <= idx < len(self.channels):
-            self._set_source(self.channels[idx], reset_view=True)
+        if 0 <= idx < len(self.raw_channels):
+            self._mark_dirty()
+            self._rebuild_source(reset_view=True)
 
     def _set_source(self, rg: Radargram, reset_view: bool = False) -> None:
         self.central.setCurrentIndex(1)
@@ -335,6 +361,7 @@ class MainWindow(QMainWindow):
         self.result = None
         self.flow_panel.set_radargram(rg)
         self.param_panel.set_radargram(rg)
+        self.analysis.set_radargram(rg)
         self.view.set_radargram(rg, reset_view=reset_view)
         f, a = amplitude_spectrum(rg.data, rg.dt_ns)
         self.spectrum.set_raw(f, a)
@@ -349,17 +376,9 @@ class MainWindow(QMainWindow):
         dlg = HeaderDialog(self.source, self)
         if dlg.exec():
             v = dlg.values()
-            rg = self.source
-            changes = {"v_m_ns": v["v_m_ns"], "antenna_mhz": v["antenna_mhz"]}
-            if v["spm"] > 0:
-                changes["x_m"] = np.arange(rg.n_traces) / v["spm"]
-                changes["distance_calibrated"] = True
-            else:
-                changes["x_m"] = np.arange(rg.n_traces, dtype=float)
-                changes["distance_calibrated"] = False
-            new = rg.replace(**changes)
-            self.channels[self.channels.index(rg)] = new
-            self._set_source(new, reset_view=True)
+            self.overrides.update({"v_m_ns": v["v_m_ns"], "antenna_mhz": v["antenna_mhz"], "spm": v["spm"]})
+            self._mark_dirty()
+            self._rebuild_source(reset_view=True)
 
     # ---------------------------------------------------------- procesamiento
     def load_basic_flow(self) -> None:
@@ -489,9 +508,11 @@ class MainWindow(QMainWindow):
 
     def _on_result(self, rg: Radargram, spec, secs: float) -> None:
         self.result = rg
-        self.spectrum.set_processed(*spec)
+        if spec is not None:
+            self.spectrum.set_processed(*spec)
         n = sum(1 for s in self.flow_panel.flow.steps if s.enabled)
         self.time_label.setText(f"{n} pasos · {fmt_num(secs * 1000, 0)} ms")
+        self.analysis.set_radargram(rg)
         self._show_current()
 
     def _on_failed(self, msg: str) -> None:
@@ -502,6 +523,7 @@ class MainWindow(QMainWindow):
         rg = self.source if (self.act_original.isChecked() or self.result is None) else self.result
         if rg is not None:
             self.view.set_radargram(rg)
+        self._redraw_overlays()
 
     # ---------------------------------------------------------- visualización
     def _on_display_changed(self, *_args) -> None:
@@ -530,8 +552,9 @@ class MainWindow(QMainWindow):
     def _on_cursor(self, x: float, t: float, z: float, tr: int, amp: float) -> None:
         rg = self.view.rg
         xu = "m" if rg is not None and rg.distance_calibrated else ""
+        tpart = "" if rg is not None and rg.is_depth else f"t = {fmt_num(t, 2)} ns   ·   "
         self.cursor_label.setText(
-            f"x = {fmt_num(x, 2)} {xu}   ·   t = {fmt_num(t, 2)} ns   ·   z = {fmt_num(z, 3)} m"
+            f"x = {fmt_num(x, 2)} {xu}   ·   {tpart}z = {fmt_num(z, 3)} m"
             f"   ·   traza {tr + 1}   ·   amplitud {fmt_num(amp, 1)}"
         )
 
@@ -556,9 +579,11 @@ class MainWindow(QMainWindow):
         if not os.path.splitext(path)[1]:
             path += ".png"
         flow_lines = [] if rg is self.source else self.flow_panel.flow.describe()
+        layers, curves = self.figure_overlays() if (dlg.ck_overlays.isChecked() and rg is self.result) else ([], [])
         opts = FigureOptions(
             title=dlg.title.text(), width_cm=dlg.width.value(), height_cm=dlg.height.value(),
             dpi=int(dlg.dpi.currentData()), flow_lines=flow_lines, display=self.display,
+            overlay_layers=layers, overlay_curves=curves,
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -580,6 +605,9 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, ev) -> None:  # noqa: N802
+        if not self.maybe_save():
+            ev.ignore()
+            return
         self.ctrl.wait()
         super().closeEvent(ev)
 

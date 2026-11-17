@@ -1,11 +1,16 @@
 """Punto de entrada: ``python -m softradar``."""
 
 import logging
+import os
 import sys
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Numba guarda sus compilaciones junto al código; dentro de un .app firmado eso no es escribible.
+    from softradar.processing.templates import user_data_dir
+
+    os.environ.setdefault("NUMBA_CACHE_DIR", os.path.join(user_data_dir(), "numba_cache"))
     from PySide6.QtWidgets import QApplication
 
     from softradar import APP_NAME

@@ -4,6 +4,9 @@ Convenciones:
 - ``data`` es float32 con forma (n_muestras, n_trazas): filas = tiempo, columnas = trazas.
 - Tiempos en nanosegundos (ns), distancias en metros (m), velocidades en m/ns.
 - Las funciones de procesamiento nunca modifican un Radargram: devuelven uno nuevo (``replace``).
+- Dominio vertical: ``"time"`` (filas = tiempo doble de viaje, ``t0_ns``/``dt_ns``) o ``"depth"``
+  (filas = profundidad, ``z0_m``/``dz_m``, tras la conversión a profundidad). El código de
+  presentación usa ``y_axis``/``dy``/``y_label``; ``t_ns`` solo existe en dominio de tiempo.
 """
 
 from __future__ import annotations
@@ -50,6 +53,9 @@ class Radargram:
     header: dict[str, Any] = field(default_factory=dict)  # encabezado original (solo lectura)
     source_path: str = ""
     channel: int = 0
+    domain: str = "time"             # "time" | "depth"
+    z0_m: float = 0.0                # profundidad de la primera fila (dominio de profundidad)
+    dz_m: float = 0.0                # paso en profundidad (dominio de profundidad)
 
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
@@ -69,9 +75,43 @@ class Radargram:
         return self.data.shape[1]
 
     @property
+    def is_depth(self) -> bool:
+        return self.domain == "depth"
+
+    @property
     def t_ns(self) -> np.ndarray:
         """Eje de tiempo de cada muestra (ns), relativo al tiempo cero."""
+        if self.is_depth:
+            raise ValueError("El radargrama ya está convertido a profundidad (no tiene eje de tiempo).")
         return self.t0_ns + np.arange(self.n_samples, dtype=np.float64) * self.dt_ns
+
+    @property
+    def z_m(self) -> np.ndarray:
+        """Profundidad de cada fila: directa en dominio de profundidad; v·t/2 en tiempo."""
+        if self.is_depth:
+            return self.z0_m + np.arange(self.n_samples, dtype=np.float64) * self.dz_m
+        return self.depth_from_time(self.t_ns)
+
+    # --- eje vertical genérico (presentación) ---
+    @property
+    def y_axis(self) -> np.ndarray:
+        return self.z_m if self.is_depth else self.t_ns
+
+    @property
+    def dy(self) -> float:
+        return self.dz_m if self.is_depth else self.dt_ns
+
+    @property
+    def y0(self) -> float:
+        return self.z0_m if self.is_depth else self.t0_ns
+
+    @property
+    def y_label(self) -> str:
+        return "Profundidad (m)" if self.is_depth else "Tiempo doble de viaje (ns)"
+
+    @property
+    def y_unit(self) -> str:
+        return "m" if self.is_depth else "ns"
 
     @property
     def fs_mhz(self) -> float:

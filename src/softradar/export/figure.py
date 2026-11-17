@@ -7,6 +7,7 @@ import os
 import textwrap
 from dataclasses import dataclass, field
 
+import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
@@ -32,6 +33,9 @@ class FigureOptions:
     dpi: int = 300
     flow_lines: list[str] = field(default_factory=list)
     display: DisplaySettings = field(default_factory=DisplaySettings)
+    # Interpretación: capas (nombre, color, xs, ys, tipo) y curvas de hipérbolas (color, xs, ys, etiqueta)
+    overlay_layers: list[tuple] = field(default_factory=list)
+    overlay_curves: list[tuple] = field(default_factory=list)
 
 
 def _comma_formatter(decimals: int = 1):
@@ -50,13 +54,33 @@ def _draw_wiggles(ax, rg: Radargram, lim: float, disp: DisplaySettings, dark: bo
     x = rg.x_m
     spacing = (x[idx[1]] - x[idx[0]]) if idx.size > 1 else 1.0
     off = wiggle_offsets(rg.data, idx, lim, spacing)
-    t = rg.t_ns
+    t = rg.y_axis
     color = "black" if not dark else "#202020"
     lw = 0.35 if idx.size > 60 else 0.6
     for k, i in enumerate(idx):
         xw = x[i] + off[:, k]
         ax.plot(xw, t, color=color, lw=lw, rasterized=False)
         ax.fill_betweenx(t, x[i], xw, where=off[:, k] > 0, color=color, lw=0, alpha=0.85 if dark else 1.0)
+
+
+def _draw_overlays(ax, opts: FigureOptions) -> None:
+    handles = []
+    for name, color, xs, ys, kind in opts.overlay_layers:
+        if len(xs) == 0:
+            continue
+        if kind == "horizon" and len(xs) > 1:
+            ax.plot(xs, ys, color=color, lw=1.4, zorder=5)
+        h = ax.scatter(xs, ys, s=22 if kind == "points" else 10, c=color, edgecolors="white", linewidths=0.6,
+                       marker="o" if kind == "points" else "s", zorder=6, label=name)
+        handles.append(h)
+    for color, xs, ys, label in opts.overlay_curves:
+        ax.plot(xs, ys, color=color, lw=1.0, ls="--", zorder=4)
+        if label:
+            i = int(np.argmin(ys))
+            ax.annotate(label, (xs[i], ys[i]), xytext=(0, 4), textcoords="offset points", ha="center",
+                        va="bottom", fontsize=6.5, color=color, zorder=7)
+    if handles:
+        ax.legend(handles=handles, loc="lower right", fontsize=7, framealpha=0.8)
 
 
 def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
@@ -82,9 +106,9 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
     cax = fig.add_axes(((left_cm + ax_w_cm + depth_cm) / w, bottom, cbar_w_cm / w, height))
 
     x = rg.x_m
-    t = rg.t_ns
+    t = rg.y_axis
     dx = (x[-1] - x[0]) / max(rg.n_traces - 1, 1) if rg.n_traces > 1 else 1.0
-    extent = (x[0] - dx / 2, x[-1] + dx / 2, t[-1] + rg.dt_ns / 2, t[0] - rg.dt_ns / 2)
+    extent = (x[0] - dx / 2, x[-1] + dx / 2, t[-1] + rg.dy / 2, t[0] - rg.dy / 2)
     vmin, vmax = clip_limits(rg.data, disp.clip_pct, disp.gain_display)
     im = None
     if disp.view_mode != "wiggle":
@@ -97,12 +121,13 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
     ax.set_xlim(extent[0], extent[1])
     ax.set_ylim(extent[2], extent[3])
     ax.set_xlabel("Distancia (m)" if rg.distance_calibrated else "Traza (n.º)")
-    ax.set_ylabel("Tiempo doble de viaje (ns)")
+    ax.set_ylabel(rg.y_label)
     ax.xaxis.set_major_formatter(_comma_formatter())
     ax.yaxis.set_major_formatter(_comma_formatter())
     ax.tick_params(labelsize=8)
 
-    if disp.show_depth:
+    _draw_overlays(ax, opts)
+    if disp.show_depth and not rg.is_depth:
         v = rg.v_m_ns
         sec = ax.secondary_yaxis("right", functions=(lambda tt: v * tt / 2.0, lambda d: 2.0 * d / v))
         sec.set_ylabel(f"Profundidad (m) — v = {fmt_num(v, 3)} m/ns, εr = {fmt_num(rg.epsr, 1)}", fontsize=8)

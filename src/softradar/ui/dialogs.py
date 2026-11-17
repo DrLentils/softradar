@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -137,6 +138,184 @@ class ExportDialog(QDialog):
         form.addRow("Ancho del radargrama:", self.width)
         form.addRow("Alto del radargrama:", self.height)
         form.addRow("Resolución:", self.dpi)
+        self.ck_overlays = QCheckBox("Incluir interpretación (picks, horizontes e hipérbolas)")
+        self.ck_overlays.setChecked(True)
+        form.addRow("", self.ck_overlays)
         form.addRow(QLabel("La figura incluye ejes de distancia, tiempo y profundidad, barra de "
                            "color, barra de escala, nombre del archivo y el flujo aplicado."))
         form.addRow(_buttons(self, "Exportar…"))
+
+
+# ------------------------------------------------------------------------- georreferenciación
+
+class GeorefDialog(QDialog):
+    """Georreferenciación manual de un perfil recto: coordenadas de inicio y fin."""
+
+    def __init__(self, rg: Radargram, current=None, parent=None) -> None:
+        from softradar.export.crs import CRS_CHOICES
+
+        super().__init__(parent)
+        self.rg = rg
+        self.setWindowTitle("Georreferenciar perfil")
+        self.resize(520, 420)
+        lay = QVBoxLayout(self)
+        intro = QLabel(
+            "Para perfiles sin GPS: indique dónde empieza y termina el perfil (levantado en línea recta). "
+            "Cada traza se ubica sobre esa recta según su distancia. Si el archivo tenía GPS, se reemplaza.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        form = QFormLayout()
+        self.cb_crs = QComboBox()
+        for k, v in CRS_CHOICES.items():
+            self.cb_crs.addItem(v, k)
+        self.zone = QComboBox()
+        for z in (17, 18, 19):
+            self.zone.addItem(f"Zona {z} Norte (EPSG:326{z})", 32600 + z)
+            self.zone.addItem(f"Zona {z} Sur (EPSG:327{z})", 32700 + z)
+        self.zone.setCurrentIndex(2)
+        self.zone.setToolTip("Colombia continental: zonas 17 a 19 Norte.")
+        form.addRow("Sistema de las coordenadas:", self.cb_crs)
+        form.addRow("Zona UTM:", self.zone)
+        self.sp = []
+        for label in ("Inicio – Este / Longitud:", "Inicio – Norte / Latitud:", "Fin – Este / Longitud:",
+                      "Fin – Norte / Latitud:"):
+            s = LocaleDoubleSpinBox()
+            s.setRange(-1e8, 1e8)
+            s.setDecimals(3)
+            form.addRow(label, s)
+            self.sp.append(s)
+        self.ck_elev = QGroupBox("Elevación del terreno (opcional)")
+        self.ck_elev.setCheckable(True)
+        self.ck_elev.setChecked(False)
+        ef = QFormLayout(self.ck_elev)
+        self.el1, self.el2 = LocaleDoubleSpinBox(), LocaleDoubleSpinBox()
+        for s in (self.el1, self.el2):
+            s.setRange(-500, 9000)
+            s.setDecimals(2)
+            s.setSuffix(" m")
+        ef.addRow("Inicio:", self.el1)
+        ef.addRow("Fin:", self.el2)
+        lay.addLayout(form)
+        lay.addWidget(self.ck_elev)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        lay.addWidget(_buttons(self, "Georreferenciar"))
+        self.cb_crs.currentIndexChanged.connect(self._on_crs)
+        for s in self.sp:
+            s.valueChanged.connect(self._update_info)
+        if current is not None:
+            self.cb_crs.setCurrentIndex(self.cb_crs.findData(current.crs))
+            if current.epsg:
+                self.zone.setCurrentIndex(max(0, self.zone.findData(current.epsg)))
+            for s, v in zip(self.sp, (current.x1, current.y1, current.x2, current.y2), strict=True):
+                s.setValue(v)
+            import math
+            if not math.isnan(current.elev1_m):
+                self.ck_elev.setChecked(True)
+                self.el1.setValue(current.elev1_m)
+                self.el2.setValue(current.elev2_m if not math.isnan(current.elev2_m) else current.elev1_m)
+        self._on_crs()
+
+    def _on_crs(self, *_a) -> None:
+        geo = self.cb_crs.currentData() == "wgs84"
+        self.zone.setEnabled(self.cb_crs.currentData() == "utm")
+        for s in self.sp:
+            s.setDecimals(8 if geo else 3)
+            s.setSuffix(" °" if geo else " m")
+        self._update_info()
+
+    def georef(self):
+        from softradar.analysis.georef import LineGeoref
+
+        crs = self.cb_crs.currentData()
+        el = (self.el1.value(), self.el2.value()) if self.ck_elev.isChecked() else (float("nan"), float("nan"))
+        return LineGeoref(crs, *(s.value() for s in self.sp), elev1_m=el[0], elev2_m=el[1],
+                          epsg=int(self.zone.currentData()) if crs == "utm" else 0)
+
+    def _update_info(self, *_a) -> None:
+        from softradar.analysis.georef import length_mismatch, line_length_m
+        from softradar.core.fmt import fmt_num
+
+        try:
+            g = self.georef()
+            L = line_length_m(g)
+            prof = float(self.rg.x_m[-1] - self.rg.x_m[0])
+            mm = length_mismatch(self.rg, g) * 100
+            txt = (f"Longitud de la recta: {fmt_num(L, 2)} m · longitud del perfil: {fmt_num(prof, 2)} m "
+                   f"(diferencia {fmt_num(mm, 1)} %).")
+            if abs(mm) > 5:
+                txt += " <span style='color:#b00'>Diferencia mayor al 5 %: revise las coordenadas o la "
+                txt += "calibración de distancia.</span>"
+            self.info.setText(txt)
+        except Exception as exc:  # noqa: BLE001
+            self.info.setText(str(exc))
+
+
+# ------------------------------------------------------------------------ exportación de puntos
+
+class ExportPointsDialog(QDialog):
+    """Opciones para exportar picks e hipérbolas (CSV, KMZ, DXF) con su sistema de coordenadas."""
+
+    FORMATS = {"csv": "CSV (Excel, SIG)", "kmz": "KMZ (Google Earth)", "dxf": "DXF (AutoCAD)"}
+
+    def __init__(self, fmt: str, has_coords: bool, n_points: int, parent=None) -> None:
+        from softradar.export.crs import CRS_CHOICES
+
+        super().__init__(parent)
+        self.setWindowTitle(f"Exportar interpretación — {self.FORMATS[fmt]}")
+        self.fmt = fmt
+        form = QFormLayout(self)
+        form.addRow(QLabel(f"{n_points} punto(s) en las capas visibles e hipérbolas guardadas."))
+        self.cb_crs = QComboBox()
+        choices = CRS_CHOICES if fmt != "kmz" else {k: v for k, v in CRS_CHOICES.items() if k != "wgs84"}
+        for k, v in choices.items():
+            self.cb_crs.addItem(v, k)
+        self.cb_crs.setCurrentIndex(self.cb_crs.findData("ctm12"))
+        label = {"csv": "Coordenadas:", "dxf": "Coordenadas (planta):",
+                 "kmz": "Atributos de cada punto:"}[fmt]
+        form.addRow(label, self.cb_crs)
+        if fmt == "kmz":
+            form.addRow(QLabel("La geometría del KMZ va siempre en WGS84 (lo exige KML)."))
+        self.ck_wgs = QCheckBox("Agregar columnas de longitud y latitud WGS84")
+        self.ck_excel = QCheckBox("Formato Excel Colombia («;» y coma decimal)")
+        self.ck_excel.setChecked(True)
+        self.ck_excel.setToolTip("Desmarque para SIG o software que espera «,» y punto decimal.")
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem("Planta (coordenadas)", "plan")
+        self.cb_mode.addItem("Sección (distancia vs. −profundidad)", "section")
+        self.text_h = LocaleDoubleSpinBox()
+        self.text_h.setRange(0, 100)
+        self.text_h.setDecimals(2)
+        self.text_h.setSuffix(" m")
+        self.text_h.setSpecialValueText("Automática")
+        self.track = QCheckBox("Exportar además el recorrido del perfil (una fila por traza)")
+        if fmt == "csv":
+            form.addRow("", self.ck_wgs)
+            form.addRow("", self.ck_excel)
+            form.addRow("", self.track)
+            self.track.setEnabled(has_coords)
+        if fmt == "dxf":
+            form.addRow("Vista:", self.cb_mode)
+            form.addRow("Altura de texto:", self.text_h)
+            if not has_coords:
+                self.cb_mode.setCurrentIndex(1)
+                self.cb_mode.model().item(0).setEnabled(False)
+            self.cb_mode.currentIndexChanged.connect(
+                lambda _i: self.cb_crs.setEnabled(self.cb_mode.currentData() == "plan"))
+            self.cb_crs.setEnabled(self.cb_mode.currentData() == "plan")
+        if not has_coords and fmt != "dxf":
+            warn = QLabel("<span style='color:#b00'>El perfil no tiene coordenadas (GPS o georreferenciación"
+                          "manual): " + ("se exportan solo distancia y profundidad." if fmt == "csv" else
+                                         "el KMZ no es posible.") + "</span>")
+            warn.setWordWrap(True)
+            form.addRow(warn)
+            self.cb_crs.setEnabled(False)
+        form.addRow(_buttons(self, "Exportar…"))
+        if fmt == "kmz" and not has_coords:
+            self.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+
+    def options(self) -> dict:
+        return {"crs": self.cb_crs.currentData(), "add_wgs84": self.ck_wgs.isChecked(),
+                "excel_es": self.ck_excel.isChecked(), "mode": self.cb_mode.currentData(),
+                "text_height": self.text_h.value(), "track": self.track.isChecked() and self.track.isEnabled()}

@@ -29,7 +29,7 @@ class _Job(QRunnable):
         t = time.perf_counter()
         try:
             out = self.runner.run(self.source, self.flow, cancel=self.cancel)
-            spec = amplitude_spectrum(out.data, out.dt_ns)
+            spec = None if out.is_depth else amplitude_spectrum(out.data, out.dt_ns)
             self.signals.done.emit(self.job_id, out, spec, time.perf_counter() - t)
         except Cancelled:
             pass

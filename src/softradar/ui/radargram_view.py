@@ -14,8 +14,10 @@ from softradar.ui.widgets import CommaAxis, DepthAxis
 
 
 class RadargramView(pg.GraphicsLayoutWidget):
-    # x (m), t (ns), profundidad (m), índice de traza, amplitud
+    # x (m), y (ns o m según el dominio), profundidad (m), índice de traza, amplitud
     sigCursor = Signal(float, float, float, int, float)
+    # clic en modo de herramienta: x, y, botón (1 izq., 2 der.), modificadores (int)
+    sigClicked = Signal(float, float, int, int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -51,23 +53,36 @@ class RadargramView(pg.GraphicsLayoutWidget):
         self._wiggle_timer.setInterval(40)
         self._wiggle_timer.timeout.connect(self._update_wiggles)
         self.plot.getViewBox().sigRangeChanged.connect(lambda *_: self._schedule_wiggles())
+        # interpretación: picks, horizontes, hipérbolas guardadas y la herramienta en curso
+        self._overlay_items: list = []
+        self.tool_curve = pg.PlotCurveItem(pen=pg.mkPen((0, 170, 255), width=2.5))
+        self.tool_points = pg.ScatterPlotItem(size=9, pen=pg.mkPen((0, 90, 200), width=1.5),
+                                              brush=pg.mkBrush(255, 255, 255, 200), symbol="o")
+        self.tool_apex = pg.ScatterPlotItem(size=13, pen=pg.mkPen((0, 90, 200), width=2), brush=None, symbol="+")
+        for it in (self.tool_curve, self.tool_points, self.tool_apex):
+            it.setZValue(20)
+            self.plot.addItem(it)
+        self.tool_mode = "navigate"
+        self.scene().sigMouseClicked.connect(self._on_click)
 
     # --- datos ---
     def set_radargram(self, rg: Radargram, reset_view: bool = False) -> None:
         geometry_changed = (
             self.rg is None
             or self.rg.data.shape != rg.data.shape  # p. ej. el tiempo cero cambia el n.º de muestras
-            or abs(self.rg.t_ns[0] - rg.t_ns[0]) > 1e-9
+            or self.rg.domain != rg.domain
+            or abs(self.rg.y0 - rg.y0) > 1e-9
             or self.rg.x_m[-1] != rg.x_m[-1]
         )
         self.rg = rg
-        x, t = rg.x_m, rg.t_ns
+        x, y = rg.x_m, rg.y_axis
         dx = (x[-1] - x[0]) / max(rg.n_traces - 1, 1) if rg.n_traces > 1 else 1.0
         self.image.setImage(rg.data, autoLevels=False)
         self.image.setRect(
-            QRectF(x[0] - dx / 2, t[0] - rg.dt_ns / 2, (x[-1] - x[0]) + dx, rg.n_samples * rg.dt_ns)
+            QRectF(x[0] - dx / 2, y[0] - rg.dy / 2, (x[-1] - x[0]) + dx, rg.n_samples * rg.dy)
         )
         self.plot.setLabel("bottom", "Distancia (m)" if rg.distance_calibrated else "Traza (n.º)")
+        self.plot.setLabel("left", rg.y_label)
         self.depth_axis.set_velocity(rg.v_m_ns)
         self.plot.setLabel(
             "right", f"Profundidad (m) · v = {rg.v_m_ns:.3f} m/ns".replace(".", ",")
@@ -84,7 +99,7 @@ class RadargramView(pg.GraphicsLayoutWidget):
         if self.rg is not None:
             self._lim = clip_limits(self.rg.data, display.clip_pct, display.gain_display)[1]
             self.image.setLevels((-self._lim, self._lim))
-        self.plot.showAxis("right", display.show_depth)
+        self.plot.showAxis("right", display.show_depth and not (self.rg is not None and self.rg.is_depth))
         self.image.setVisible(display.view_mode != "wiggle")
         self._update_wiggles()
 
@@ -110,7 +125,7 @@ class RadargramView(pg.GraphicsLayoutWidget):
         spacing = float(x[idx[1]] - x[idx[0]]) if idx.size > 1 else (
             float(x[1] - x[0]) if rg.n_traces > 1 else 1.0)
         off = wiggle_offsets(rg.data, idx, self._lim, spacing)  # (ns, n)
-        t = rg.t_ns
+        t = rg.y_axis
         nan = np.full((1, idx.size), np.nan)
         xl = np.vstack([x[idx] + off, nan]).T.ravel()
         yl = np.vstack([np.repeat(t[:, None], idx.size, axis=1), nan]).T.ravel()
@@ -129,8 +144,8 @@ class RadargramView(pg.GraphicsLayoutWidget):
     def reset_view(self) -> None:
         if self.rg is None:
             return
-        x, t = self.rg.x_m, self.rg.t_ns
-        self.plot.getViewBox().setRange(xRange=(x[0], x[-1]), yRange=(t[0], t[-1]), padding=0)
+        x, y = self.rg.x_m, self.rg.y_axis
+        self.plot.getViewBox().setRange(xRange=(x[0], x[-1]), yRange=(y[0], y[-1]), padding=0)
 
     def set_show_marks(self, on: bool) -> None:
         self.show_marks = on
@@ -159,6 +174,72 @@ class RadargramView(pg.GraphicsLayoutWidget):
         xi = int(np.clip(np.searchsorted(rg.x_m, p.x()), 0, rg.n_traces - 1))
         if xi > 0 and abs(rg.x_m[xi - 1] - p.x()) < abs(rg.x_m[xi] - p.x()):
             xi -= 1
-        ti = int(np.clip(round((p.y() - rg.t0_ns) / rg.dt_ns), 0, rg.n_samples - 1))
+        ti = int(np.clip(round((p.y() - rg.y0) / rg.dy), 0, rg.n_samples - 1))
         amp = float(rg.data[ti, xi])
-        self.sigCursor.emit(float(p.x()), float(p.y()), float(rg.depth_from_time(p.y())), xi, amp)
+        z = p.y() if rg.is_depth else rg.depth_from_time(p.y())
+        self.sigCursor.emit(float(p.x()), float(p.y()), float(z), xi, amp)
+
+    # --- herramientas e interpretación ---
+    def set_tool_mode(self, mode: str) -> None:
+        self.tool_mode = mode
+        cursor = Qt.CursorShape.ArrowCursor if mode == "navigate" else Qt.CursorShape.CrossCursor
+        self.viewport().setCursor(cursor)
+
+    def _on_click(self, ev) -> None:
+        if self.tool_mode == "navigate" or self.rg is None:
+            return
+        if ev.double() or not self.plot.sceneBoundingRect().contains(ev.scenePos()):
+            return
+        p = self.plot.getViewBox().mapSceneToView(ev.scenePos())
+        button = 2 if ev.button() == Qt.MouseButton.RightButton else 1
+        self.sigClicked.emit(float(p.x()), float(p.y()), button, int(ev.modifiers().value))
+        ev.accept()
+
+    def view_tolerance(self) -> tuple[float, float]:
+        """Tolerancia de clic (≈ 8 píxeles) en unidades de datos."""
+        vb = self.plot.getViewBox()
+        (x0, x1), (y0, y1) = vb.viewRange()
+        w, h = max(vb.width(), 1.0), max(vb.height(), 1.0)
+        return abs(x1 - x0) * 8 / w, abs(y1 - y0) * 8 / h
+
+    def clear_overlays(self) -> None:
+        for it in self._overlay_items:
+            self.plot.removeItem(it)
+        self._overlay_items.clear()
+
+    def set_overlays(self, layers: list[tuple], curves: list[tuple]) -> None:
+        """layers: (color, xs, ys, kind, visible); curves: (color, xs, ys, etiqueta) de hipérbolas."""
+        self.clear_overlays()
+        for color, xs, ys, kind, visible in layers:
+            if not visible or len(xs) == 0:
+                continue
+            if kind == "horizon" and len(xs) > 1:
+                ln = pg.PlotCurveItem(np.asarray(xs), np.asarray(ys), pen=pg.mkPen(color, width=2))
+                ln.setZValue(15)
+                self.plot.addItem(ln)
+                self._overlay_items.append(ln)
+            sc = pg.ScatterPlotItem(np.asarray(xs), np.asarray(ys), size=9 if kind == "points" else 6,
+                                    pen=pg.mkPen("w", width=1), brush=pg.mkBrush(color),
+                                    symbol="o" if kind == "points" else "s")
+            sc.setZValue(16)
+            self.plot.addItem(sc)
+            self._overlay_items.append(sc)
+        for color, xs, ys, label in curves:
+            c = pg.PlotCurveItem(np.asarray(xs), np.asarray(ys),
+                                 pen=pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashLine))
+            c.setZValue(14)
+            self.plot.addItem(c)
+            self._overlay_items.append(c)
+            if label:
+                i = int(np.argmin(ys))
+                t = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
+                t.setPos(float(xs[i]), float(ys[i]))
+                t.setZValue(14)
+                self.plot.addItem(t)
+                self._overlay_items.append(t)
+
+    def set_tool_overlay(self, curve: tuple | None = None, points: tuple | None = None,
+                         apex: tuple | None = None) -> None:
+        self.tool_curve.setData(*(curve if curve else ([], [])))
+        self.tool_points.setData(*(points if points else ([], [])))
+        self.tool_apex.setData(*(([apex[0]], [apex[1]]) if apex else ([], [])))

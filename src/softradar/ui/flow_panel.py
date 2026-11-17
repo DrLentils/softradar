@@ -211,6 +211,8 @@ class FlowPanel(QWidget):
 
     def set_flow(self, flow: Flow, text: str = "Reemplazar flujo") -> None:
         new = copy.deepcopy(flow)
+        for s in new.steps:  # completa parámetros faltantes y aplica límites
+            s.params = get_step(s.step_id).validate(s.params)
 
         def do() -> int:
             self.flow = new

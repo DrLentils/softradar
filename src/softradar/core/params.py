@@ -27,6 +27,12 @@ class ParamSpec:
     tooltip: str = ""         # explicación corta del campo
     choices: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # (valor, etiqueta)
     visible_if: tuple[str, tuple[Any, ...]] | None = None  # (param, valores) que lo activan
+    # Solo para kind="points": editor ("curve" = curva de ganancia, "table" = tabla), títulos de
+    # columna, decimales por columna y número mínimo de filas.
+    editor: str = "curve"
+    columns: tuple[str, str] = ("Tiempo (ns)", "Ganancia (dB)")
+    point_decimals: tuple[int, int] = (1, 1)
+    min_points: int = 2
 
     def validate(self, value: Any) -> Any:
         """Convierte y limita el valor al rango permitido."""
@@ -43,8 +49,8 @@ class ParamSpec:
             return value
         elif self.kind == "points":
             pts = sorted((float(t), float(g)) for t, g in value)
-            if len(pts) < 2:
-                raise ValueError(f"{self.label}: se requieren al menos 2 puntos")
+            if len(pts) < self.min_points:
+                raise ValueError(f"{self.label}: se requieren al menos {self.min_points} filas")
             return [list(p) for p in pts]
         else:  # pragma: no cover
             raise ValueError(self.kind)

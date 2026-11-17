@@ -141,6 +141,7 @@ register(
         ),
         func=_run_distance,
         suggest=_suggest_distance,
+        depth_ok=True,
     )
 )
 
