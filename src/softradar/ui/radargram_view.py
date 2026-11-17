@@ -40,7 +40,7 @@ class RadargramView(pg.GraphicsLayoutWidget):
     def set_radargram(self, rg: Radargram, reset_view: bool = False) -> None:
         geometry_changed = (
             self.rg is None
-            or self.rg.data.shape[1] != rg.data.shape[1]
+            or self.rg.data.shape != rg.data.shape  # p. ej. el tiempo cero cambia el n.º de muestras
             or abs(self.rg.t_ns[0] - rg.t_ns[0]) > 1e-9
             or self.rg.x_m[-1] != rg.x_m[-1]
         )

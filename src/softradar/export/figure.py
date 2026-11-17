@@ -40,13 +40,24 @@ def _comma_formatter(decimals: int = 1):
 def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
     disp = opts.display
     n_flow = len(opts.flow_lines)
-    extra_h_cm = 1.2 + 0.42 * max(n_flow, 1)
+    footer_cm = 0.45                          # pie con versión y fecha
+    flow_cm = 0.42 * max(n_flow, 1)           # texto del flujo de procesamiento
+    xlabel_cm = 1.3                           # marcas y etiqueta del eje de distancia
+    extra_h_cm = footer_cm + flow_cm + xlabel_cm
     fig = Figure(figsize=(opts.width_cm / 2.54, (opts.height_cm + extra_h_cm) / 2.54), dpi=opts.dpi)
     FigureCanvasAgg(fig)
     total_h = opts.height_cm + extra_h_cm
-    bottom = (extra_h_cm + 0.3) / total_h
-    ax = fig.add_axes((0.08, bottom, 0.78, 1 - bottom - 0.12))
-    cax = fig.add_axes((0.92, bottom, 0.015, 1 - bottom - 0.12))
+    bottom = extra_h_cm / total_h
+    # Márgenes en cm (los textos tienen tamaño fijo): así no se superponen en figuras angostas.
+    w = opts.width_cm
+    left_cm = 1.8
+    depth_cm = 1.8 if disp.show_depth else 0.4   # marcas y etiqueta del eje de profundidad
+    cbar_w_cm, cbar_txt_cm = 0.35, 2.0           # barra de color y sus marcas/etiqueta
+    ax_w_cm = max(w - left_cm - depth_cm - cbar_w_cm - cbar_txt_cm, 0.3 * w)
+    left = left_cm / w
+    height = 1 - bottom - 0.12
+    ax = fig.add_axes((left, bottom, ax_w_cm / w, height))
+    cax = fig.add_axes(((left_cm + ax_w_cm + depth_cm) / w, bottom, cbar_w_cm / w, height))
 
     x = rg.x_m
     t = rg.t_ns
@@ -87,7 +98,7 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
 
     fname = os.path.basename(rg.source_path) or "(sin archivo)"
     title = opts.title or fname
-    fig.text(0.08, 1 - 0.035 * 14 / total_h, title, fontsize=12, weight="bold", va="top")
+    fig.text(left, 1 - 0.035 * 14 / total_h, title, fontsize=12, weight="bold", va="top")
     info = [fname]
     if rg.antenna_mhz:
         info.append(f"antena {fmt_num(rg.antenna_mhz, 0)} MHz")
@@ -95,14 +106,14 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
     if created:
         info.append(f"adquirido {created:%Y-%m-%d}")
     info.append(f"{rg.n_traces} trazas × {rg.n_samples} muestras")
-    fig.text(0.08, 1 - 0.075 * 14 / total_h, " · ".join(info), fontsize=8, va="top", color="#333")
+    fig.text(left, 1 - 0.075 * 14 / total_h, " · ".join(info), fontsize=8, va="top", color="#333")
 
     lines = opts.flow_lines or ["(sin procesamiento)"]
     flow_txt = "Flujo de procesamiento: " + "  →  ".join(
         f"{i + 1}. {s}" for i, s in enumerate(lines)
     )
     wrapped = "\n".join(textwrap.wrap(flow_txt, width=int(opts.width_cm * 5.2)))
-    fig.text(0.08, (extra_h_cm - 0.2) / total_h, wrapped, fontsize=7, va="top", color="#222")
+    fig.text(left, (footer_cm + flow_cm) / total_h, wrapped, fontsize=7, va="top", color="#222")
     fig.text(
         0.99, 0.01,
         f"{APP_NAME} {__version__} · {_dt.datetime.now():%Y-%m-%d %H:%M}",

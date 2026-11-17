@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QLocale
-from PySide6.QtGui import QValidator
-from PySide6.QtWidgets import QDoubleSpinBox
+from PySide6.QtCore import QLocale, Qt
+from PySide6.QtGui import QKeySequence, QValidator
+from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from softradar.core.fmt import fmt_num, parse_num
 
@@ -83,3 +83,40 @@ class DepthAxis(pg.AxisItem):
         d_spacing = spacing * f
         dec = 0 if d_spacing >= 1 else (1 if d_spacing >= 0.1 else 2)
         return [fmt_num(v * f, dec) for v in values]
+
+
+class EmptyState(QWidget):
+    """Página que se muestra mientras no hay un radargrama abierto."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("emptyState")
+        title = QLabel("Abra un radargrama")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        f = title.font()
+        f.setPointSizeF(f.pointSizeF() * 1.8)
+        f.setBold(True)
+        title.setFont(f)
+        shortcut = QKeySequence(QKeySequence.StandardKey.Open).toString(QKeySequence.SequenceFormat.NativeText)
+        hint = QLabel(
+            f"Archivo → Abrir radargrama… ({shortcut})\n"
+            "Formatos: GSSI .DZT. Si no tiene datos a mano, cree el archivo de demostración."
+        )
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("color: palette(placeholder-text);")
+        self.btn_open = QPushButton("Abrir radargrama…")
+        self.btn_open.setDefault(True)
+        self.btn_demo = QPushButton("Abrir demostración…")
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.btn_open)
+        buttons.addWidget(self.btn_demo)
+        buttons.addStretch(1)
+        lay = QVBoxLayout(self)
+        lay.addStretch(1)
+        lay.addWidget(title)
+        lay.addSpacing(8)
+        lay.addWidget(hint)
+        lay.addSpacing(16)
+        lay.addLayout(buttons)
+        lay.addStretch(1)

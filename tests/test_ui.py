@@ -17,6 +17,16 @@ def win(qtbot):
     return w
 
 
+def test_empty_state_until_file_open(win, qtbot, tmp_path):
+    # Sin archivo no se muestran ejes vacíos (×0.001, valores negativos), sino un mensaje.
+    assert win.central.currentWidget() is win.empty
+    assert win.empty.isVisible() and not win.view.isVisible()
+    p = tmp_path / "DEMO.DZT"
+    write_demo_dzt(p, n_traces=100)
+    win.open_file(str(p))
+    assert win.central.currentIndex() == 1 and win.view.isVisible()
+
+
 def test_open_process_edit_export(win, qtbot, tmp_path):
     p = tmp_path / "DEMO.DZT"
     write_demo_dzt(p, n_traces=600)

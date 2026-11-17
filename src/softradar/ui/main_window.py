@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSlider,
     QSplitter,
+    QStackedWidget,
     QToolBar,
 )
 
@@ -34,7 +35,7 @@ from softradar.ui.flow_panel import FlowPanel, build_add_menu
 from softradar.ui.param_panel import ParamPanel
 from softradar.ui.radargram_view import RadargramView
 from softradar.ui.spectrum_view import SpectrumView
-from softradar.ui.widgets import LocaleDoubleSpinBox
+from softradar.ui.widgets import EmptyState, LocaleDoubleSpinBox
 from softradar.ui.worker import ProcessingController
 
 
@@ -58,7 +59,13 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 1)
         split.setSizes([700, 200])
-        self.setCentralWidget(split)
+        # Sin archivo abierto se muestra una página vacía en lugar de ejes sin datos.
+        self.empty = EmptyState()
+        self.central = QStackedWidget()
+        self.central.addWidget(self.empty)
+        self.central.addWidget(split)
+        self.central.setCurrentWidget(self.empty)
+        self.setCentralWidget(self.central)
 
         # --- panel izquierdo: flujo + parámetros ---
         self.flow_panel = FlowPanel()
@@ -98,6 +105,8 @@ class MainWindow(QMainWindow):
         self.act_open.triggered.connect(self.open_dialog)
         self.act_demo = QAction("Crear y abrir archivo de demostración…", self)
         self.act_demo.triggered.connect(self.create_demo)
+        self.empty.btn_open.clicked.connect(self.open_dialog)
+        self.empty.btn_demo.clicked.connect(self.create_demo)
         self.act_header = QAction("Encabezado y parámetros de adquisición…", self, shortcut="Ctrl+I")
         self.act_header.triggered.connect(self.show_header)
         self.act_export = QAction("Exportar figura (PNG/TIFF/PDF)…", self, shortcut="Ctrl+E")
@@ -223,6 +232,9 @@ class MainWindow(QMainWindow):
         self.cb_channel.blockSignals(False)
         self._set_source(chans[0], reset_view=True)
         gps = " · con GPS" if chans[0].gps is not None else ""
+        n_warn = len(chans[0].header.get("warnings", []))
+        if n_warn:
+            gps += f" · {n_warn} advertencia(s) de encabezado (ver Archivo → Encabezado)"
         self.setWindowTitle(f"{APP_NAME} — {os.path.basename(path)}")
         self.statusBar().showMessage(
             f"Abierto {os.path.basename(path)}: {chans[0].n_traces:,} trazas × {chans[0].n_samples} muestras"
@@ -242,6 +254,7 @@ class MainWindow(QMainWindow):
             self._set_source(self.channels[idx], reset_view=True)
 
     def _set_source(self, rg: Radargram, reset_view: bool = False) -> None:
+        self.central.setCurrentIndex(1)
         self.source = rg
         self.result = None
         self.flow_panel.set_radargram(rg)

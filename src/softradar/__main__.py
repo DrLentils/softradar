@@ -1,9 +1,11 @@
 """Punto de entrada: ``python -m softradar``."""
 
+import logging
 import sys
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     from PySide6.QtWidgets import QApplication
 
     from softradar import APP_NAME

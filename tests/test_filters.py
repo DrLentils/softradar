@@ -29,11 +29,14 @@ def test_time_zero_auto_break():
     assert 0.5 < centre < 2.5
 
 
-def test_time_zero_auto_peak_puts_peak_at_zero():
-    rg = make_synthetic(SyntheticSpec(t_direct_ns=8.0))
+def test_time_zero_auto_peak_puts_first_lobe_at_zero():
+    # El primer pico de una Ricker es su lóbulo lateral (44,6 % del central), a
+    # τ = −√1,5 / (π f) ≈ −0,975 ns del centro para 400 MHz.
+    rg = make_synthetic(SyntheticSpec(t_direct_ns=8.0, hyperbolas=[]))
     out = get_step("time_zero").apply(rg, {"mode": "auto_peak", "threshold_pct": 10})
+    lobe = np.sqrt(1.5) / (np.pi * 0.4)
     centre = out.t_ns[np.argmax(np.abs(out.data[:, 0]))]
-    assert abs(centre) <= rg.dt_ns
+    assert abs(centre - lobe) <= rg.dt_ns
 
 
 @pytest.mark.parametrize("threshold_pct", [1.0, 5.0, 10.0])

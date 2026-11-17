@@ -117,3 +117,58 @@ def test_registry_attaches_gps(tmp_path):
     (tmp_path / "L002.DZG").write_text(DZG)
     (out,) = read_any(str(tmp_path / "L002.DZT"))
     assert out.gps is not None and len(out.gps.lat) == 101
+
+
+# --- validación física del encabezado -------------------------------------------
+
+def _patched_dzt(tmp_path, name="v.dzt", **fields):
+    rg = make_synthetic(SyntheticSpec(n_traces=40, n_samples=128))
+    p = tmp_path / name
+    write_dzt(p, rg.data, range_ns=12.8, spm=50.0, antenna="5103")
+    raw = bytearray(p.read_bytes())
+    offsets = {"rh_tag": (0, "<H"), "rh_nsamp": (4, "<H"), "rh_bits": (6, "<H"),
+               "rh_nchan": (52, "<H"), "rhf_range": (26, "<f")}
+    for k, v in fields.items():
+        off, fmt = offsets[k]
+        struct.pack_into(fmt, raw, off, v)
+    p.write_bytes(bytes(raw))
+    return p
+
+
+def test_nonstandard_tag_only_warns(tmp_path, caplog):
+    # Regresión: un SIR 3000 real escribe rh_tag = 0x0700 y antes se rechazaba el archivo.
+    p = _patched_dzt(tmp_path, rh_tag=0x0700)
+    with caplog.at_level("WARNING", logger="softradar.io.dzt"):
+        (out,) = read_dzt(p)
+    assert out.data.shape == (128, 40)
+    assert any("0x0700" in w for w in out.header["warnings"])
+    assert "0x0700" in caplog.text
+    assert any(k == "Advertencia" for k, _ in header_summary(out))
+
+
+@pytest.mark.parametrize("fields,msg", [
+    ({"rh_bits": 12}, "Bits por muestra"),
+    ({"rh_nsamp": 2}, "Muestras por traza"),
+    ({"rh_nchan": 40}, "canales"),
+    ({"rhf_range": 0.0}, "rhf_range"),
+    ({"rhf_range": float("nan")}, "rhf_range"),
+])
+def test_physically_invalid_header_rejected(tmp_path, fields, msg):
+    p = _patched_dzt(tmp_path, **fields)
+    with pytest.raises(DztError, match=msg):
+        read_dzt(p)
+
+
+def test_file_without_complete_trace_rejected(tmp_path):
+    p = _patched_dzt(tmp_path)
+    p.write_bytes(p.read_bytes()[: HEADER_SIZE + 100])  # menos de una traza (128 × 2 bytes)
+    with pytest.raises(DztError, match="trazas completas"):
+        read_dzt(p)
+
+
+def test_trailing_bytes_warn_and_are_dropped(tmp_path):
+    p = _patched_dzt(tmp_path)
+    p.write_bytes(p.read_bytes() + b"\x00" * 37)
+    (out,) = read_dzt(p)
+    assert out.n_traces == 40
+    assert any("37 bytes" in w for w in out.header["warnings"])

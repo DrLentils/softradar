@@ -93,6 +93,15 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
 
 ## Notas técnicas
+- DZT: `rh_tag` no se valida (el SIR 3000 de campo escribe 0x0700; solo advertencia en el registro y en
+  Encabezado). Se rechaza por criterios físicos: bits ∈ {8,16,32}, 4 ≤ muestras ≤ 32768, canales ≤ 16,
+  0 < rango ≤ 100 000 ns, al menos una traza completa; bytes sobrantes al final → advertencia.
+- Datos de campo de referencia: `data/PEL_____045…062.DZT` (copia de «12. Planta peldar GPR/3. Radargramas»),
+  SIR 3000, 400 MHz, 512 muestras × 16 bits, 56 ns, 50 trazas/m, marcas cada 100 trazas. Lectura idéntica a
+  GPRPy (2026-11-17). `tests/test_real_data.py` los usa y se omite si no están.
+- Tiempo cero «primer pico» = primer máximo local de la envolvente (en 2 períodos desde el arribo) que alcanza el
+  40 % del máximo. Antes (argmax en 1 período) saltaba entre lóbulos; en PEL_045…062 ahora queda 1,3–1,6 ns tras
+  el arribo. En una Ricker sintética elige el lóbulo lateral (44,6 %), no el central.
 - Tiempo cero automático: antes de detectar se aplica un pasaaltos (media móvil de 1 período de la antena)
   con relleno por reflexión impar (2·x0 − x) en los bordes. Sin él, un «wow» fuerte disparaba el detector en la
   muestra 0; con relleno «nearest» quedaba un residuo de ~3–6 % en el borde. Ventanas más largas adelantan el

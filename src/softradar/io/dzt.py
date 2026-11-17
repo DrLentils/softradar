@@ -21,6 +21,8 @@ se usan para detectar marcas y luego se reemplazan por la tercera muestra.
 from __future__ import annotations
 
 import datetime as _dt
+import logging
+import math
 import os
 import re
 import struct
@@ -31,6 +33,11 @@ import numpy as np
 from softradar.core.model import Radargram, velocity_from_epsr
 
 HEADER_SIZE = 1024
+MAX_SAMPLES = 32768
+MAX_CHANNELS = 16
+MAX_RANGE_NS = 100_000.0
+
+log = logging.getLogger(__name__)
 
 _FIELDS = [
     # nombre, formato struct, offset
@@ -107,19 +114,29 @@ def _cstr(raw: bytes) -> str:
 
 
 def read_header(buf: bytes) -> dict[str, Any]:
+    """Decodifica un encabezado de 1024 bytes y valida sus campos con criterios físicos.
+
+    La etiqueta ``rh_tag`` no se usa para rechazar el archivo: varía entre equipos y versiones
+    de firmware (p. ej. 0x00FF, 0x01FF o 0x0700 en un SIR 3000), así que un valor inesperado
+    solo genera una advertencia (registro y ``h["warnings"]``).
+    """
     if len(buf) < HEADER_SIZE:
         raise DztError("Archivo demasiado corto para ser un DZT (encabezado incompleto).")
-    h: dict[str, Any] = {}
+    h: dict[str, Any] = {"warnings": []}
     for name, fmt, off in _FIELDS:
         h[name] = struct.unpack_from("<" + fmt, buf, off)[0]
     h["rh_antname"] = _cstr(buf[98:112])
     h["rh_name"] = _cstr(buf[114:126])
     if h["rh_tag"] & 0xFF != 0xFF:
-        raise DztError(f"Etiqueta de encabezado inválida (0x{h['rh_tag']:04X}); no parece un DZT GSSI.")
+        msg = f"Etiqueta de encabezado no estándar (0x{h['rh_tag']:04X}); se continúa la lectura."
+        log.warning(msg)
+        h["warnings"].append(msg)
     if h["rh_bits"] not in (8, 16, 32):
-        raise DztError(f"Bits por muestra no soportados: {h['rh_bits']}.")
-    if h["rh_nsamp"] < 4:
-        raise DztError(f"Muestras por traza inválidas: {h['rh_nsamp']}.")
+        raise DztError(f"Bits por muestra no soportados: {h['rh_bits']} (se esperan 8, 16 o 32).")
+    if not 4 <= h["rh_nsamp"] <= MAX_SAMPLES:
+        raise DztError(f"Muestras por traza fuera de rango: {h['rh_nsamp']} (4 – {MAX_SAMPLES}).")
+    if h["rh_nchan"] > MAX_CHANNELS:
+        raise DztError(f"Número de canales fuera de rango: {h['rh_nchan']} (1 – {MAX_CHANNELS}).")
     h["rh_nchan"] = max(1, h["rh_nchan"])
     h["created"] = decode_gssi_date(h["rhb_cdt"])
     h["modified"] = decode_gssi_date(h["rhb_mdt"])
@@ -158,19 +175,38 @@ def read_dzt(path: str | os.PathLike) -> list[Radargram]:
         raw = f.read()
     h = read_header(raw[:HEADER_SIZE])
     nchan = h["rh_nchan"]
+    if len(raw) < HEADER_SIZE * nchan:
+        raise DztError(
+            f"Archivo truncado: el encabezado declara {nchan} canales ({HEADER_SIZE * nchan} bytes) "
+            f"pero el archivo tiene {len(raw)} bytes."
+        )
     headers = [h] + [
         read_header(raw[i * HEADER_SIZE : (i + 1) * HEADER_SIZE]) for i in range(1, nchan)
     ]
     off = data_offset(h)
+    if off >= len(raw):
+        raise DztError(f"Inicio de datos ({off} bytes) más allá del final del archivo ({len(raw)} bytes).")
     nsamp = h["rh_nsamp"]
     bits = h["rh_bits"]
     dtype = {8: np.uint8, 16: np.uint16, 32: np.int32}[bits]
     itemsize = np.dtype(dtype).itemsize
     nbytes = len(raw) - off
-    ntr_total = nbytes // (nsamp * itemsize)
+    trace_bytes = nsamp * itemsize
+    ntr_total = nbytes // trace_bytes
+    if ntr_total < nchan:
+        raise DztError(
+            f"El archivo no contiene trazas completas: {nbytes} bytes de datos y cada traza ocupa "
+            f"{trace_bytes} bytes ({nsamp} muestras × {bits} bits)."
+        )
+    leftover = nbytes - (ntr_total - ntr_total % nchan) * trace_bytes
+    if leftover:
+        msg = (
+            f"El tamaño de los datos ({nbytes} bytes) no es múltiplo de la traza ({trace_bytes} bytes"
+            f" × {nchan} canal(es)); se descartan {leftover} bytes finales (archivo posiblemente truncado)."
+        )
+        log.warning(msg)
+        h["warnings"].append(msg)
     ntr_total -= ntr_total % nchan
-    if ntr_total <= 0:
-        raise DztError("El archivo no contiene trazas.")
     arr = np.frombuffer(raw, dtype=f"<{np.dtype(dtype).str[1:]}", count=ntr_total * nsamp, offset=off)
     arr = arr.reshape(ntr_total, nsamp)
 
@@ -187,8 +223,8 @@ def read_dzt(path: str | os.PathLike) -> list[Radargram]:
         data[1] = data[2]
 
         rng = float(hc["rhf_range"]) or float(h["rhf_range"])
-        if not rng or rng <= 0:
-            raise DztError("Rango de tiempo (rhf_range) inválido en el encabezado.")
+        if not math.isfinite(rng) or not 0 < rng <= MAX_RANGE_NS:
+            raise DztError(f"Rango de tiempo (rhf_range) inválido en el encabezado: {rng} ns.")
         dt_ns = rng / nsamp
         spm = float(hc["rhf_spm"])
         ntr = data.shape[1]
@@ -200,6 +236,7 @@ def read_dzt(path: str | os.PathLike) -> list[Radargram]:
             calibrated = False
         epsr = float(hc["rhf_epsr"]) if 1.0 <= hc["rhf_epsr"] <= 81.0 else 9.0
         hc = dict(hc)
+        hc["warnings"] = list(dict.fromkeys(h["warnings"] + hc["warnings"]))
         hc["channel"] = c
         hc["file_size"] = len(raw)
         hc["n_traces"] = ntr
@@ -248,4 +285,6 @@ def header_summary(rg: Radargram) -> list[tuple[str, str]]:
         ("Fecha de adquisición", created.strftime("%Y-%m-%d %H:%M:%S") if created else "—"),
         ("Comentario", h.get("text") or "—"),
     ]
+    for w in h.get("warnings", []):
+        rows.append(("Advertencia", w))
     return rows

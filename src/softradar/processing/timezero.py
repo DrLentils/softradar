@@ -47,6 +47,28 @@ def first_break_index(trace_abs: np.ndarray, threshold_pct: float) -> int:
     return int(above[0]) if above.size else 0
 
 
+PEAK_FRACTION = 0.4  # un lóbulo cuenta como «pico» si alcanza este % del máximo de la onda directa
+
+
+def first_peak_index(env: np.ndarray, start: int, n_period: int) -> int:
+    """Primer máximo local de la envolvente, desde ``start``, que alcance PEAK_FRACTION del máximo.
+
+    Se busca en dos períodos de la antena (la onda directa completa). Antes se tomaba el máximo
+    dentro de un período desde el primer arribo, y el resultado saltaba entre los dos primeros
+    lóbulos según cayera el borde de la ventana (datos reales SIR 3000: ≈6,5 frente a ≈7,5 ns).
+    Con el umbral relativo se descarta el precursor débil (≈10–25 %) y se elige siempre el primer
+    lóbulo fuerte.
+    """
+    seg = env[start : start + 2 * n_period + 1]
+    if seg.size < 3:
+        return start
+    level = PEAK_FRACTION * float(seg.max())
+    inner = seg[1:-1]
+    is_peak = (inner >= seg[:-2]) & (inner > seg[2:]) & (inner >= level)
+    idx = np.flatnonzero(is_peak)
+    return start + (int(idx[0]) + 1 if idx.size else int(np.argmax(seg)))
+
+
 def detect_time_zero(
     data: np.ndarray, dt_ns: float, mode: str, threshold_pct: float, antenna_mhz: float | None
 ) -> float:
@@ -56,7 +78,7 @@ def detect_time_zero(
     if mode == "auto_peak":
         period_ns = 1000.0 / antenna_mhz if antenna_mhz else 20 * dt_ns
         n = max(2, int(round(period_ns / dt_ns)))
-        ib = ib + int(np.argmax(env[ib : ib + n]))
+        ib = first_peak_index(env, ib, n)
     return ib * dt_ns
 
 
@@ -121,7 +143,8 @@ register(
                     ("manual", "Manual"),
                 ),
                 typical="Primer arribo",
-                tooltip="Cómo se determina el tiempo cero.",
+                tooltip="Cómo se determina el tiempo cero. «Primer pico»: primer lóbulo de la onda "
+                "directa que alcanza el 40 % de su amplitud máxima (ignora el precursor débil).",
             ),
             ParamSpec(
                 "threshold_pct", "Umbral de detección", "float", 10.0, unit="%",
