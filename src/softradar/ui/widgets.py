@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QLocale, Qt
+from PySide6.QtCore import QLocale, QSettings, Qt
 from PySide6.QtGui import QKeySequence, QValidator
 from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from softradar.core.fmt import fmt_num, parse_num
 
 LOCALE_CO = QLocale(QLocale.Language.Spanish, QLocale.Country.Colombia)
+
+
+def app_settings() -> QSettings:
+    """Preferencias de la app. Con SOFTRADAR_DATA_DIR (pruebas, instalaciones portables) se usan
+    en un .ini dentro de esa carpeta en lugar de las preferencias del sistema."""
+    d = os.environ.get("SOFTRADAR_DATA_DIR")
+    if d:
+        os.makedirs(d, exist_ok=True)
+        return QSettings(os.path.join(d, "preferencias.ini"), QSettings.Format.IniFormat)
+    return QSettings("SoftRadar", "SoftRadar")
 
 
 def setup_locale_and_pyqtgraph() -> None:

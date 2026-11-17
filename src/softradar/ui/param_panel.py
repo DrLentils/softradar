@@ -39,6 +39,7 @@ def _tooltip(p: ParamSpec) -> str:
 
 class ParamPanel(QWidget):
     paramsChanged = Signal(dict)
+    helpRequested = Signal(str)  # id del paso
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -64,6 +65,10 @@ class ParamPanel(QWidget):
             "Restablece los valores recomendados según los datos (frecuencia de antena, rango)."
         )
         self.btn_suggest.clicked.connect(self._on_suggest)
+        self.btn_help = QPushButton("Ayuda del paso")
+        self.btn_help.setToolTip("Abre el manual en la sección de este paso (F1).")
+        self.btn_help.clicked.connect(lambda: self.step and self.helpRequested.emit(self.step.id))
+        row.addWidget(self.btn_help)
         row.addStretch(1)
         row.addWidget(self.btn_suggest)
         lay.addLayout(row)
@@ -81,6 +86,7 @@ class ParamPanel(QWidget):
             "<b>Procesamiento</b>.</p>"
         )
         self.btn_suggest.setEnabled(False)
+        self.btn_help.setEnabled(False)
 
     def _clear_form(self) -> None:
         while self.form.rowCount():
@@ -102,6 +108,7 @@ class ParamPanel(QWidget):
             self._editors[p.name] = (w, label)
         self._update_visibility()
         self.btn_suggest.setEnabled(True)
+        self.btn_help.setEnabled(True)
         self._building = False
 
     def _make_editor(self, p: ParamSpec, value: Any) -> QWidget:

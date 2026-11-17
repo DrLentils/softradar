@@ -5,14 +5,15 @@ from __future__ import annotations
 import os
 
 import numpy as np
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDockWidget,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -20,22 +21,38 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QToolBar,
+    QUndoView,
 )
 
 from softradar import APP_NAME, __version__
-from softradar.core.display import COLORMAPS, DisplaySettings
+from softradar.core.display import COLORMAPS, VIEW_MODES, DisplaySettings
 from softradar.core.fmt import fmt_num
 from softradar.core.model import Radargram
 from softradar.export.figure import FigureOptions, export_figure
 from softradar.io.registry import file_filter, read_any
 from softradar.processing.bandpass import amplitude_spectrum
 from softradar.processing.base import get_step
+from softradar.processing.templates import (
+    BUILTIN_TEMPLATES,
+    FLOW_EXT,
+    Template,
+    TemplateError,
+    builtin_template,
+    list_user_templates,
+    load_flow,
+    safe_filename,
+    save_flow,
+    template_flow,
+    user_templates_dir,
+)
+from softradar.ui.batch_dialog import BatchDialog
 from softradar.ui.dialogs import ExportDialog, HeaderDialog
 from softradar.ui.flow_panel import FlowPanel, build_add_menu
+from softradar.ui.help_window import HelpWindow
 from softradar.ui.param_panel import ParamPanel
 from softradar.ui.radargram_view import RadargramView
 from softradar.ui.spectrum_view import SpectrumView
-from softradar.ui.widgets import EmptyState, LocaleDoubleSpinBox
+from softradar.ui.widgets import EmptyState, LocaleDoubleSpinBox, app_settings
 from softradar.ui.worker import ProcessingController
 
 
@@ -44,11 +61,17 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1400, 900)
-        self.settings = QSettings("SoftRadar", "SoftRadar")
+        self.settings = app_settings()
         self.channels: list[Radargram] = []
         self.source: Radargram | None = None      # datos crudos (con correcciones de encabezado)
         self.result: Radargram | None = None      # resultado del flujo
-        self.display = DisplaySettings(colormap=self.settings.value("colormap", "Gris"))
+        self.display = DisplaySettings(
+            colormap=self.settings.value("colormap", "Gris"),
+            view_mode=self.settings.value("view_mode", "image"),
+        )
+        if self.display.view_mode not in VIEW_MODES:
+            self.display.view_mode = "image"
+        self.help_window: HelpWindow | None = None
 
         # --- centro: radargrama + espectro ---
         self.view = RadargramView()
@@ -81,6 +104,15 @@ class MainWindow(QMainWindow):
         dock.setMinimumWidth(380)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
 
+        # --- historial de deshacer (oculto por defecto) ---
+        self.undo_view = QUndoView(self.flow_panel.undo_stack)
+        self.undo_view.setEmptyLabel("Estado inicial")
+        self.dock_history = QDockWidget("Historial del flujo", self)
+        self.dock_history.setObjectName("dock_historial")
+        self.dock_history.setWidget(self.undo_view)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_history)
+        self.dock_history.hide()
+
         # --- procesamiento en segundo plano ---
         self.ctrl = ProcessingController(self)
         self.ctrl.resultReady.connect(self._on_result)
@@ -90,6 +122,7 @@ class MainWindow(QMainWindow):
         self.flow_panel.flowChanged.connect(self._reprocess)
         self.flow_panel.stepSelected.connect(self._on_step_selected)
         self.param_panel.paramsChanged.connect(self._on_params_changed)
+        self.param_panel.helpRequested.connect(self.show_help)
         self.view.sigCursor.connect(self._on_cursor)
 
         self._build_actions()
@@ -109,19 +142,38 @@ class MainWindow(QMainWindow):
         self.empty.btn_demo.clicked.connect(self.create_demo)
         self.act_header = QAction("Encabezado y parámetros de adquisición…", self, shortcut="Ctrl+I")
         self.act_header.triggered.connect(self.show_header)
-        self.act_export = QAction("Exportar figura (PNG/TIFF/PDF)…", self, shortcut="Ctrl+E")
+        self.act_export = QAction("Exportar figura…", self, shortcut="Ctrl+E")
+        self.act_export.setToolTip("Exportar la figura del radargrama (PNG, TIFF o PDF)")
         self.act_export.triggered.connect(self.export_dialog)
         act_quit = QAction("Salir", self, shortcut=QKeySequence.StandardKey.Quit)
         act_quit.triggered.connect(self.close)
         for a in (self.act_open, self.act_demo, None, self.act_header, self.act_export, None, act_quit):
             m_file.addSeparator() if a is None else m_file.addAction(a)
 
+        m_edit = mb.addMenu("&Edición")
+        stack = self.flow_panel.undo_stack
+        self.act_undo = stack.createUndoAction(self, "Deshacer")
+        self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.act_redo = stack.createRedoAction(self, "Rehacer")
+        self.act_redo.setShortcut(QKeySequence.StandardKey.Redo)
+        self.act_history = self.dock_history.toggleViewAction()
+        self.act_history.setText("Historial del flujo")
+        for a in (self.act_undo, self.act_redo, None, self.act_history):
+            m_edit.addSeparator() if a is None else m_edit.addAction(a)
+
         m_proc = mb.addMenu("&Procesamiento")
-        m_proc.addMenu(build_add_menu(self, self.flow_panel.add_step))
+        self.menu_add = build_add_menu(self, self.flow_panel.add_step)
+        m_proc.addMenu(self.menu_add)
+        self.menu_templates = m_proc.addMenu("Plantillas")
+        self.menu_templates.aboutToShow.connect(self._fill_templates_menu)
         self.act_basic = QAction("Flujo básico recomendado", self)
         self.act_basic.setToolTip("Tiempo cero → dewow → remoción de fondo → pasabanda → ganancia SEC")
         self.act_basic.triggered.connect(self.load_basic_flow)
         m_proc.addAction(self.act_basic)
+        m_proc.addSeparator()
+        self.act_batch = QAction("Procesamiento por lote…", self, shortcut="Ctrl+L")
+        self.act_batch.triggered.connect(self.batch_dialog)
+        m_proc.addAction(self.act_batch)
 
         m_view = mb.addMenu("&Ver")
         self.act_original = QAction("Ver datos originales", self, checkable=True, shortcut="Ctrl+0")
@@ -132,10 +184,24 @@ class MainWindow(QMainWindow):
         act_reset.triggered.connect(self.view.reset_view)
         for a in (self.act_original, self.act_marks, act_reset):
             m_view.addAction(a)
+        m_view.addSeparator()
+        self.view_mode_group = QActionGroup(self)
+        self.view_mode_actions: dict[str, QAction] = {}
+        for key, label in VIEW_MODES.items():
+            a = QAction(label, self, checkable=True)
+            a.setChecked(key == self.display.view_mode)
+            a.triggered.connect(lambda _=False, k=key: self.set_view_mode(k))
+            self.view_mode_group.addAction(a)
+            m_view.addAction(a)
+            self.view_mode_actions[key] = a
 
         m_help = mb.addMenu("A&yuda")
+        self.act_manual = QAction(f"Manual de {APP_NAME}", self, shortcut=QKeySequence.StandardKey.HelpContents)
+        self.act_manual.setShortcuts([QKeySequence.StandardKey.HelpContents, QKeySequence("F1")])
+        self.act_manual.triggered.connect(lambda: self.show_help(self._selected_step_id()))
         act_about = QAction(f"Acerca de {APP_NAME}", self)
         act_about.triggered.connect(self.about)
+        m_help.addAction(self.act_manual)
         m_help.addAction(act_about)
 
     def _build_toolbar(self) -> None:
@@ -152,18 +218,26 @@ class MainWindow(QMainWindow):
         self.cb_channel.currentIndexChanged.connect(self._on_channel)
         tb.addWidget(self.cb_channel)
         tb.addSeparator()
-        tb.addWidget(QLabel(" Escala de color: "))
+        tb.addWidget(QLabel(" Vista: "))
+        self.cb_view = QComboBox()
+        for key, label in VIEW_MODES.items():
+            self.cb_view.addItem(label, key)
+        self.cb_view.setCurrentIndex(max(0, self.cb_view.findData(self.display.view_mode)))
+        self.cb_view.setToolTip("Imagen (densidad variable), trazas (wiggle) o ambas.")
+        self.cb_view.currentIndexChanged.connect(lambda _i: self.set_view_mode(self.cb_view.currentData()))
+        tb.addWidget(self.cb_view)
+        tb.addWidget(QLabel(" Paleta: "))
         self.cb_cmap = QComboBox()
         self.cb_cmap.addItems(list(COLORMAPS))
         self.cb_cmap.setCurrentText(self.display.colormap)
         self.cb_cmap.setToolTip("Paleta de colores del radargrama.")
         self.cb_cmap.currentTextChanged.connect(self._on_display_changed)
         tb.addWidget(self.cb_cmap)
-        tb.addWidget(QLabel("  Recorte (clip): "))
+        tb.addWidget(QLabel("  Recorte: "))
         self.sl_clip = QSlider(Qt.Orientation.Horizontal)
         self.sl_clip.setRange(900, 1000)
         self.sl_clip.setValue(int(self.display.clip_pct * 10))
-        self.sl_clip.setFixedWidth(140)
+        self.sl_clip.setFixedWidth(100)
         self.sl_clip.setToolTip("Percentil de amplitud que satura el color. Menor = más contraste. "
                                 "Típico: 98 – 99,5 %.")
         self.sl_clip.valueChanged.connect(self._on_display_changed)
@@ -180,7 +254,7 @@ class MainWindow(QMainWindow):
         self.sp_contrast.setToolTip("Multiplicador visual del contraste (no modifica los datos).")
         self.sp_contrast.valueChanged.connect(self._on_display_changed)
         tb.addWidget(self.sp_contrast)
-        self.ck_depth = QCheckBox("Eje de profundidad")
+        self.ck_depth = QCheckBox("Profundidad")
         self.ck_depth.setChecked(True)
         self.ck_depth.setToolTip("Muestra el eje derecho en metros (z = v·t/2).")
         self.ck_depth.toggled.connect(self._on_display_changed)
@@ -205,6 +279,8 @@ class MainWindow(QMainWindow):
         has = self.source is not None
         for a in (self.act_header, self.act_export, self.act_basic):
             a.setEnabled(has)
+        self.menu_templates.setEnabled(has)
+        self.menu_add.setEnabled(has)
         self.flow_panel.setEnabled(has)
 
     # ------------------------------------------------------------- archivos
@@ -287,10 +363,102 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- procesamiento
     def load_basic_flow(self) -> None:
-        from softradar.processing.flow import Flow, StepConfig
+        self.apply_template(builtin_template("Básico recomendado"))
 
-        ids = ["time_zero", "dewow", "background", "bandpass", "gain_sec"]
-        self.flow_panel.set_flow(Flow([StepConfig(i, get_step(i).defaults(self.source)) for i in ids]))
+    def apply_template(self, tpl: Template) -> None:
+        self.flow_panel.set_flow(template_flow(tpl, self.source), text=f"Cargar plantilla «{tpl.name}»")
+        self.statusBar().showMessage(f"Plantilla cargada: {tpl.name}", 5000)
+
+    def _fill_templates_menu(self) -> None:
+        m = self.menu_templates
+        m.clear()
+        m.setToolTipsVisible(True)
+        m.addSection("De fábrica")
+        for t in BUILTIN_TEMPLATES:
+            a = m.addAction(t.name)
+            a.setToolTip(t.description)
+            a.triggered.connect(lambda _=False, tt=t: self.apply_template(tt))
+        user = list_user_templates()
+        m.addSection("Mis plantillas")
+        if not user:
+            a = m.addAction("(ninguna guardada)")
+            a.setEnabled(False)
+        for t in user:
+            a = m.addAction(t.name)
+            a.setToolTip(t.description or t.path)
+            a.triggered.connect(lambda _=False, tt=t: self.apply_template(tt))
+        m.addSeparator()
+        a = m.addAction("Guardar flujo como plantilla…")
+        a.setEnabled(bool(self.flow_panel.flow.steps))
+        a.triggered.connect(self.save_template_dialog)
+        m.addAction("Importar plantilla desde archivo…").triggered.connect(self.import_template_dialog)
+        a = m.addAction("Exportar flujo a archivo…")
+        a.setEnabled(bool(self.flow_panel.flow.steps))
+        a.triggered.connect(self.export_flow_dialog)
+        m.addAction("Abrir carpeta de plantillas").triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(user_templates_dir())))
+
+    def save_template_dialog(self) -> None:
+        name, ok = QInputDialog.getText(self, "Guardar plantilla", "Nombre de la plantilla:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        desc, _ = QInputDialog.getText(self, "Guardar plantilla", "Descripción (opcional):")
+        path = os.path.join(user_templates_dir(), safe_filename(name) + FLOW_EXT)
+        if os.path.exists(path):
+            ans = QMessageBox.question(self, "Plantilla existente", f"Ya existe «{name}». ¿Reemplazarla?")
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        save_flow(path, self.flow_panel.flow, name=name, description=desc.strip())
+        self.statusBar().showMessage(f"Plantilla guardada: {name}", 6000)
+
+    def export_flow_dialog(self) -> None:
+        start = os.path.join(self.settings.value("last_dir", os.path.expanduser("~")), "flujo" + FLOW_EXT)
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar flujo", start, f"Plantilla SoftRadar (*{FLOW_EXT})")
+        if path:
+            if not path.lower().endswith(FLOW_EXT):
+                path += FLOW_EXT
+            save_flow(path, self.flow_panel.flow, name=os.path.splitext(os.path.basename(path))[0])
+            self.statusBar().showMessage(f"Flujo exportado: {path}", 6000)
+
+    def import_template_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Importar plantilla", self.settings.value("last_dir", ""),
+                                              f"Plantilla SoftRadar (*{FLOW_EXT})")
+        if not path:
+            return
+        try:
+            tpl = load_flow(path)
+        except (OSError, TemplateError) as exc:
+            QMessageBox.warning(self, "Plantilla no válida", f"{os.path.basename(path)}\n\n{exc}")
+            return
+        dest = os.path.join(user_templates_dir(), os.path.basename(path))
+        if os.path.abspath(dest) != os.path.abspath(path):
+            with open(path, encoding="utf-8") as fi, open(dest, "w", encoding="utf-8") as fo:
+                fo.write(fi.read())
+        if self.source is not None:
+            self.apply_template(tpl)
+
+    def batch_dialog(self) -> None:
+        self.ctrl.wait()
+        dlg = BatchDialog(self.flow_panel.flow, self.source, self.display,
+                          start_dir=self.settings.value("last_dir", ""), parent=self)
+        if self.source is not None and self.source.source_path:
+            dlg.add_paths([self.source.source_path])
+        dlg.exec()
+
+    def _selected_step_id(self) -> str | None:
+        idx = self.flow_panel.current_index()
+        steps = self.flow_panel.flow.steps
+        return steps[idx].step_id if 0 <= idx < len(steps) else None
+
+    def show_help(self, step_id: str | None = None) -> None:
+        if self.help_window is None:
+            self.help_window = HelpWindow(self)
+        self.help_window.show()
+        self.help_window.raise_()
+        self.help_window.activateWindow()
+        if step_id:
+            self.help_window.show_step(step_id)
 
     def _reprocess(self, immediate: bool = False) -> None:
         if self.source is not None:
@@ -316,11 +484,8 @@ class MainWindow(QMainWindow):
         idx = self.flow_panel.current_index()
         if idx < 0:
             return
-        s = self.flow_panel.flow.steps[idx]
-        s.params = get_step(s.step_id).validate(params)
-        self.flow_panel.update_tooltip(idx)
-        self._update_band_lines(s)
-        self._reprocess()
+        self.flow_panel.set_params(idx, params)  # registra en deshacer y emite flowChanged
+        self._update_band_lines(self.flow_panel.flow.steps[idx])
 
     def _on_result(self, rg: Radargram, spec, secs: float) -> None:
         self.result = rg
@@ -345,10 +510,22 @@ class MainWindow(QMainWindow):
             clip_pct=self.sl_clip.value() / 10.0,
             gain_display=self.sp_contrast.value(),
             show_depth=self.ck_depth.isChecked(),
+            view_mode=self.cb_view.currentData() or "image",
         )
         self.lbl_clip.setText(f" {fmt_num(self.display.clip_pct, 1)} %")
         self.settings.setValue("colormap", self.display.colormap)
         self.view.apply_display(self.display)
+
+    def set_view_mode(self, mode: str) -> None:
+        if mode not in VIEW_MODES:
+            return
+        if self.cb_view.currentData() != mode:
+            self.cb_view.blockSignals(True)
+            self.cb_view.setCurrentIndex(self.cb_view.findData(mode))
+            self.cb_view.blockSignals(False)
+        self.view_mode_actions[mode].setChecked(True)
+        self.settings.setValue("view_mode", mode)
+        self._on_display_changed()
 
     def _on_cursor(self, x: float, t: float, z: float, tr: int, amp: float) -> None:
         rg = self.view.rg

@@ -35,7 +35,11 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
 ## Arquitectura (`src/softradar/`)
 - `core/`: `model.py` (Radargram: data float32 [muestras × trazas], dt_ns, x_m, marcas, gps, encabezado, t0_ns, v_m_ns) y `params.py` (ParamSpec: nombre, etiqueta_es, unidad, mín, máx, típico, tooltip_es; fuente única de la UI y la ayuda).
 - `io/`: lectores por extensión (`dzt`, `dzg`, `dt1`, `rd3`, `segy`, `ascii`) y `dzt_writer` para pruebas.
-- `processing/`: un Step por filtro con `apply(rg) -> rg` **pura**, más `flow.py` (lista de pasos con caché por prefijo).
+- `processing/`: un Step por filtro con `apply(rg) -> rg` **pura**, más `flow.py` (lista de pasos con caché por prefijo),
+  `traces.py` (cambios del eje de trazas que mantienen x_m/marcas/GPS coherentes: todo paso que cambie
+  trazas debe usarlo), `templates.py` (plantillas .srflow) y `batch.py` (lote, sin Qt).
+  `base.STEP_ORDER` fija el orden de menús y manual: agregar ahí cada paso nuevo.
+- `help/manual.py`: manual HTML generado desde StepDef/ParamSpec y plantillas (sin Qt).
 - `analysis/`: ajuste de hipérbolas y picks.
 - `export/`: figuras (matplotlib), CSV, KMZ, DXF, proyecto `.srproj` (zip con manifest JSON).
 - `ui/`: ventanas, visor, panel de flujo (QUndoStack), panel de parámetros generado desde ParamSpec, worker en hilo.
@@ -82,10 +86,18 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
 - [x] Fase 1 (2026-11-17): lector DZT/DZG (SIR 3000), visor con marcas y eje de profundidad, espectro, tiempo cero
       (umbral/pico/manual, alinear trazas), dewow/DC, remoción de fondo, ganancias (AGC, SEC, lineal, potencia,
       por puntos), pasabanda, exportar PNG/TIFF/PDF, archivo de demostración. 55 pruebas. **Pendiente: visto bueno.**
-- [ ] Fase 2 — siguiente (tras visto bueno de la Fase 1).
+- [x] Fase 1 aprobada por el usuario (2026-11-17).
+- [x] Fase 2 (2026-11-17): deshacer/rehacer (QUndoStack con instantáneas, fusión de ediciones seguidas),
+      arrastrar pasos, plantillas de fábrica y de usuario (.srflow), lote con registro CSV, manual (F1),
+      wiggle en visor y figura, apilamiento, normalización de distancia por marcas / paso constante,
+      recorte e inversión del perfil. 136 pruebas. **Pendiente: visto bueno.**
+- [ ] Fase 3 — siguiente (tras visto bueno de la Fase 2).
 - [ ] Fases 2 a 5.
 
 ## Comandos
+- Preferencias y plantillas de usuario: `SOFTRADAR_DATA_DIR=<carpeta>` las aísla en un .ini (las pruebas lo
+  hacen siempre vía `tests/conftest.py`). Sin ella: preferencias del sistema y
+  `~/Library/Application Support/SoftRadar/Plantillas`. Los scripts de verificación manual deben definirla.
 - Pruebas: `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q`
 - Lint: `.venv/bin/ruff check src tests`
 - App: `.venv/bin/python -m softradar`

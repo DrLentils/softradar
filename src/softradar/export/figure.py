@@ -12,7 +12,14 @@ from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 
 from softradar import APP_NAME, __version__
-from softradar.core.display import COLORMAPS, DisplaySettings, clip_limits, nice_length
+from softradar.core.display import (
+    COLORMAPS,
+    DisplaySettings,
+    clip_limits,
+    nice_length,
+    wiggle_indices,
+    wiggle_offsets,
+)
 from softradar.core.fmt import fmt_num
 from softradar.core.model import Radargram
 
@@ -35,6 +42,21 @@ def _comma_formatter(decimals: int = 1):
         return fmt_num(v, d)
 
     return FuncFormatter(f)
+
+
+def _draw_wiggles(ax, rg: Radargram, lim: float, disp: DisplaySettings, dark: bool) -> None:
+    """Trazas wiggle con relleno del semiciclo positivo (convención sísmica: «área variable»)."""
+    idx = wiggle_indices(0, rg.n_traces, disp.wiggle_max_traces)
+    x = rg.x_m
+    spacing = (x[idx[1]] - x[idx[0]]) if idx.size > 1 else 1.0
+    off = wiggle_offsets(rg.data, idx, lim, spacing)
+    t = rg.t_ns
+    color = "black" if not dark else "#202020"
+    lw = 0.35 if idx.size > 60 else 0.6
+    for k, i in enumerate(idx):
+        xw = x[i] + off[:, k]
+        ax.plot(xw, t, color=color, lw=lw, rasterized=False)
+        ax.fill_betweenx(t, x[i], xw, where=off[:, k] > 0, color=color, lw=0, alpha=0.85 if dark else 1.0)
 
 
 def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
@@ -64,10 +86,16 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
     dx = (x[-1] - x[0]) / max(rg.n_traces - 1, 1) if rg.n_traces > 1 else 1.0
     extent = (x[0] - dx / 2, x[-1] + dx / 2, t[-1] + rg.dt_ns / 2, t[0] - rg.dt_ns / 2)
     vmin, vmax = clip_limits(rg.data, disp.clip_pct, disp.gain_display)
-    im = ax.imshow(
-        rg.data, aspect="auto", cmap=COLORMAPS.get(disp.colormap, "gray"),
-        vmin=vmin, vmax=vmax, extent=extent, interpolation="bilinear", rasterized=True,
-    )
+    im = None
+    if disp.view_mode != "wiggle":
+        im = ax.imshow(
+            rg.data, aspect="auto", cmap=COLORMAPS.get(disp.colormap, "gray"),
+            vmin=vmin, vmax=vmax, extent=extent, interpolation="bilinear", rasterized=True,
+        )
+    if disp.view_mode in ("wiggle", "both"):
+        _draw_wiggles(ax, rg, vmax, disp, dark=disp.view_mode == "both")
+    ax.set_xlim(extent[0], extent[1])
+    ax.set_ylim(extent[2], extent[3])
     ax.set_xlabel("Distancia (m)" if rg.distance_calibrated else "Traza (n.º)")
     ax.set_ylabel("Tiempo doble de viaje (ns)")
     ax.xaxis.set_major_formatter(_comma_formatter())
@@ -81,10 +109,13 @@ def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
         sec.yaxis.set_major_formatter(_comma_formatter(2))
         sec.tick_params(labelsize=8)
 
-    cb = fig.colorbar(im, cax=cax)
-    cb.set_label("Amplitud (relativa)", fontsize=8)
-    cb.ax.tick_params(labelsize=7)
-    cb.ax.yaxis.set_major_formatter(_comma_formatter(0))
+    if im is not None:
+        cb = fig.colorbar(im, cax=cax)
+        cb.set_label("Amplitud (relativa)", fontsize=8)
+        cb.ax.tick_params(labelsize=7)
+        cb.ax.yaxis.set_major_formatter(_comma_formatter(0))
+    else:
+        cax.set_visible(False)
 
     if rg.distance_calibrated:
         length = nice_length(x[-1] - x[0])

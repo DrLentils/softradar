@@ -18,12 +18,39 @@ COLORMAPS: dict[str, str] = {
 }
 
 
+# Modo de presentación: valor interno → etiqueta visible
+VIEW_MODES: dict[str, str] = {
+    "image": "Imagen",
+    "wiggle": "Trazas (wiggle)",
+    "both": "Imagen + trazas",
+}
+
+
 @dataclass
 class DisplaySettings:
     colormap: str = "Gris"
     clip_pct: float = 99.0        # percentil de |amplitud| que satura el color
     gain_display: float = 1.0     # contraste adicional (solo visual)
     show_depth: bool = True       # eje derecho de profundidad
+    view_mode: str = "image"      # image | wiggle | both
+    wiggle_max_traces: int = 150  # máximo de trazas dibujadas en wiggle (se diezma el resto)
+
+
+def wiggle_indices(i0: int, i1: int, max_traces: int) -> np.ndarray:
+    """Índices de traza a dibujar en [i0, i1): todos si caben, si no, uno de cada k."""
+    i0, i1 = max(0, int(i0)), max(int(i0) + 1, int(i1))
+    step = max(1, int(np.ceil((i1 - i0) / max(1, max_traces))))
+    return np.arange(i0, i1, step)
+
+
+def wiggle_offsets(data: np.ndarray, idx: np.ndarray, lim: float, spacing: float) -> np.ndarray:
+    """Desplazamiento horizontal (en unidades de distancia) de cada muestra de las trazas ``idx``.
+
+    La amplitud de recorte (``lim``) equivale a una separación entre trazas dibujadas; se limita
+    a ±1,5 separaciones para que las trazas saturadas no tapen a sus vecinas.
+    """
+    a = data[:, idx].astype(np.float64) / (lim if lim > 0 else 1.0)
+    return np.clip(a, -1.5, 1.5) * spacing
 
 
 def clip_limits(

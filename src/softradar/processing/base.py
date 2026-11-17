@@ -120,9 +120,17 @@ def get_step(step_id: str) -> StepDef:
     return REGISTRY[step_id]
 
 
+# Orden recomendado de aplicación (menús y manual); los pasos no listados van al final.
+STEP_ORDER = (
+    "time_zero", "profile_edit", "distance", "dewow", "background", "bandpass", "stack",
+    "gain_sec", "gain_agc", "gain_linear", "gain_power", "gain_points",
+)
+
+
 def all_steps() -> list[StepDef]:
     _ensure_loaded()
-    return list(REGISTRY.values())
+    rank = {sid: i for i, sid in enumerate(STEP_ORDER)}
+    return sorted(REGISTRY.values(), key=lambda s: rank.get(s.id, len(rank)))
 
 
 def _ensure_loaded() -> None:
@@ -131,6 +139,8 @@ def _ensure_loaded() -> None:
         background,
         bandpass,
         dewow,
+        distance,
         gain,
+        stack,
         timezero,
     )

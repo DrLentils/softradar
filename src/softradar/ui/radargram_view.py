@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QRectF, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QPen
+from PySide6.QtWidgets import QGraphicsPathItem
 
-from softradar.core.display import COLORMAPS, DisplaySettings, clip_limits
+from softradar.core.display import COLORMAPS, DisplaySettings, clip_limits, wiggle_indices, wiggle_offsets
 from softradar.core.model import Radargram
 from softradar.ui.widgets import CommaAxis, DepthAxis
 
@@ -35,6 +37,20 @@ class RadargramView(pg.GraphicsLayoutWidget):
         self.rg: Radargram | None = None
         self.display = DisplaySettings()
         self.scene().sigMouseMoved.connect(self._on_mouse)
+        # wiggle: líneas (una curva con cortes NaN) y relleno del semiciclo positivo
+        self.wiggle_line = pg.PlotCurveItem(pen=pg.mkPen((0, 0, 0), width=0.8), connect="finite")
+        self.wiggle_fill = QGraphicsPathItem()
+        self.wiggle_fill.setPen(QPen(Qt.PenStyle.NoPen))
+        for it, z in ((self.wiggle_fill, 5), (self.wiggle_line, 6)):
+            it.setZValue(z)
+            self.plot.addItem(it)
+            it.setVisible(False)
+        self._lim = 1.0
+        self._wiggle_timer = QTimer(self)
+        self._wiggle_timer.setSingleShot(True)
+        self._wiggle_timer.setInterval(40)
+        self._wiggle_timer.timeout.connect(self._update_wiggles)
+        self.plot.getViewBox().sigRangeChanged.connect(lambda *_: self._schedule_wiggles())
 
     # --- datos ---
     def set_radargram(self, rg: Radargram, reset_view: bool = False) -> None:
@@ -66,8 +82,49 @@ class RadargramView(pg.GraphicsLayoutWidget):
         cmap = pg.colormap.get(COLORMAPS.get(display.colormap, "gray"), source="matplotlib")
         self.image.setLookupTable(cmap.getLookupTable(nPts=256))
         if self.rg is not None:
-            self.image.setLevels(clip_limits(self.rg.data, display.clip_pct, display.gain_display))
+            self._lim = clip_limits(self.rg.data, display.clip_pct, display.gain_display)[1]
+            self.image.setLevels((-self._lim, self._lim))
         self.plot.showAxis("right", display.show_depth)
+        self.image.setVisible(display.view_mode != "wiggle")
+        self._update_wiggles()
+
+    # --- wiggle ---
+    def _schedule_wiggles(self) -> None:
+        if self.display.view_mode != "image":
+            self._wiggle_timer.start()
+
+    def _update_wiggles(self) -> None:
+        on = self.rg is not None and self.display.view_mode in ("wiggle", "both")
+        self.wiggle_line.setVisible(on)
+        self.wiggle_fill.setVisible(on)
+        if not on:
+            return
+        rg = self.rg
+        x = np.asarray(rg.x_m, dtype=np.float64)
+        (x0, x1), _ = self.plot.getViewBox().viewRange()
+        i0 = int(np.searchsorted(x, x0, side="left")) - 1
+        i1 = int(np.searchsorted(x, x1, side="right")) + 1
+        idx = wiggle_indices(max(0, i0), min(rg.n_traces, i1), self.display.wiggle_max_traces)
+        if idx.size == 0:
+            return
+        spacing = float(x[idx[1]] - x[idx[0]]) if idx.size > 1 else (
+            float(x[1] - x[0]) if rg.n_traces > 1 else 1.0)
+        off = wiggle_offsets(rg.data, idx, self._lim, spacing)  # (ns, n)
+        t = rg.t_ns
+        nan = np.full((1, idx.size), np.nan)
+        xl = np.vstack([x[idx] + off, nan]).T.ravel()
+        yl = np.vstack([np.repeat(t[:, None], idx.size, axis=1), nan]).T.ravel()
+        self.wiggle_line.setData(xl, yl)
+        base = x[idx][None, :]
+        pos = base + np.clip(off, 0, None)
+        xf = np.vstack([base, pos, base, nan]).T.ravel()
+        tt = np.concatenate([[t[0]], t, [t[-1]], [np.nan]])
+        yf = np.tile(tt, idx.size)
+        path = pg.arrayToQPath(xf, yf, connect="finite")
+        self.wiggle_fill.setPath(path)
+        dark = self.display.view_mode == "wiggle"
+        self.wiggle_fill.setBrush(QBrush(QColor(0, 0, 0, 255 if dark else 170)))
+        self.wiggle_line.setPen(pg.mkPen((0, 0, 0), width=0.8 if dark else 0.6))
 
     def reset_view(self) -> None:
         if self.rg is None:
