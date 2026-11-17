@@ -1,0 +1,96 @@
+# SoftRadar — Guía del proyecto para Claude
+
+App de escritorio macOS (Intel x86_64 y Apple Silicon arm64) para procesar radargramas GPR.
+Meta: superar en usabilidad y capacidades a RADAN (GSSI) y GeoLitix. Toda la UI en español técnico colombiano.
+Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, explicar cómo probarla y esperar visto bueno.
+
+## Entorno
+- Python 3.12 **oficial universal2 de python.org**: `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12`.
+  Nunca Homebrew (compila desde fuente en este Intel) ni el base de Anaconda. Si falta, detenerse y pedir al usuario que lo instale.
+- Entorno virtual propio del proyecto: `.venv/` (ignorado por git).
+- Versiones exactas fijadas en `requirements.txt` (runtime) y `requirements-dev.txt` (pruebas/empaquetado).
+- Proyecto fuera de iCloud: `~/Proyectos/softradar`. Repositorio privado GitHub `softradar` (gh).
+- Datos GPR reales en `data/` (ignorada). Nunca se versionan .DZT/.DZG/.DT1/.HD/.RD3/.RD7/.RAD/.SGY, etc.
+
+## Stack y licencias (sin GPL/AGPL: la app puede comercializarse)
+| Componente | Librería | Licencia |
+|---|---|---|
+| GUI | PySide6 | LGPLv3 (enlace dinámico; documentar y permitir reemplazo de Qt) |
+| Radargrama 2D | pyqtgraph | MIT |
+| 3D / cortes | pyqtgraph.opengl | MIT |
+| Numérico | NumPy, SciPy | BSD |
+| Aceleración | Numba | BSD |
+| Figuras de informe | Matplotlib | PSF-like, compatible BSD |
+| TIFF | Pillow | HPND |
+| DXF | ezdxf | MIT |
+| Coordenadas | pyproj | MIT |
+| KMZ | KML propio + zipfile | — (se evita simplekml, LGPL) |
+| SEG-Y | lector propio | — (se evitan segyio y obspy, LGPL) |
+| Empaquetado | PyInstaller | GPL con excepción de bootloader (apto comercial) |
+| Pruebas | pytest, pytest-qt | MIT |
+
+- No usar ni copiar readgssi (GPL). El lector DZT se escribe desde la especificación pública de GSSI. GPRPy (MIT) solo como referencia.
+- Mantener `LICENSES/THIRD_PARTY.md` al día con cada dependencia.
+
+## Arquitectura (`src/softradar/`)
+- `core/`: `model.py` (Radargram: data float32 [muestras × trazas], dt_ns, x_m, marcas, gps, encabezado, t0_ns, v_m_ns) y `params.py` (ParamSpec: nombre, etiqueta_es, unidad, mín, máx, típico, tooltip_es; fuente única de la UI y la ayuda).
+- `io/`: lectores por extensión (`dzt`, `dzg`, `dt1`, `rd3`, `segy`, `ascii`) y `dzt_writer` para pruebas.
+- `processing/`: un Step por filtro con `apply(rg) -> rg` **pura**, más `flow.py` (lista de pasos con caché por prefijo).
+- `analysis/`: ajuste de hipérbolas y picks.
+- `export/`: figuras (matplotlib), CSV, KMZ, DXF, proyecto `.srproj` (zip con manifest JSON).
+- `ui/`: ventanas, visor, panel de flujo (QUndoStack), panel de parámetros generado desde ParamSpec, worker en hilo.
+- `processing/`, `io/`, `analysis/` y `export/` **no importan Qt**.
+
+## Sistemas de coordenadas en exportaciones
+- Las exportaciones con coordenadas (CSV, KMZ, DXF) ofrecen tres opciones:
+  1. **Origen Nacional CTM12 – MAGNA-SIRGAS (EPSG:9377)**, del IGAC (Resolución 471 de 2020).
+  2. **WGS84 geográficas** (EPSG:4326), en latitud y longitud en grados decimales.
+  3. **UTM WGS84**, con la zona detectada automáticamente según la longitud (EPSG:326xx/327xx).
+- Valor por defecto según el formato:
+  - **DXF: CTM12 (EPSG:9377)**, porque es el sistema oficial de Colombia para planos y está en metros.
+  - CSV: CTM12. Opcionalmente se agregan columnas WGS84.
+  - KMZ: la geometría va **siempre** en WGS84, porque el estándar KML lo exige. Las coordenadas CTM12 o UTM van como atributos en la descripción de cada punto.
+- Las transformaciones se hacen con `pyproj.Transformer` (`always_xy=True`). La lógica vive en `export/crs.py`, sin Qt.
+- Al empaquetar hay que verificar que la base de datos de PROJ incluida reconoce EPSG:9377.
+- Pruebas: un punto de control conocido WGS84 → CTM12 → WGS84, con un error de ida y vuelta menor a 1 mm.
+
+## Convenciones
+- Código e identificadores en inglés. Todo texto visible al usuario va en español técnico colombiano.
+- Unidades explícitas en los nombres de parámetros: `window_ns`, `freq_mhz`, `v_m_ns`, `att_db_m`, `n_traces`, `dist_m`.
+- Cada filtro incluye: qué hace (2-3 líneas), cuándo usarlo, cada parámetro con unidad y rango típico, y un tooltip por campo.
+- Procesamiento en float32, en un hilo de trabajo, sin bloquear la UI. Numba para Kirchhoff, AGC y deconvolución.
+- La UI muestra números con coma decimal (es-CO) y acepta coma o punto al escribir.
+- Cada filtro tiene una prueba unitaria con datos sintéticos (ondícula de Ricker, hipérbola con velocidad conocida, capas).
+
+## Empaquetado
+- Dos builds nativos (x86_64 y arm64), no universal2: NumPy, SciPy, Numba y llvmlite publican ruedas por arquitectura.
+- Script `packaging/build_macos.sh <x86_64|arm64>`. Para arm64 se usa un Mac Apple Silicon o GitHub Actions `macos-14`.
+- Firma: Developer ID → `codesign --options runtime --timestamp` con entitlements `allow-jit` y `allow-unsigned-executable-memory` → `notarytool` → `stapler`. Sin cuenta de pago: firma ad-hoc más `xattr -dr com.apple.quarantine`.
+
+## Fases
+1. Lector DZT (SIR 3000) + visualización + tiempo cero, dewow, remoción de fondo, ganancias, pasabanda + exportar PNG.
+2. Flujo no destructivo, deshacer/rehacer, plantillas, lote, ayuda completa, TIFF/PDF, wiggle, apilamiento, distancia.
+3. Hipérbolas (v, εr, profundidad), migración Kirchhoff/Stolt, profundidad, picking, CSV/KMZ/DXF (con CTM12), `.srproj`.
+4. DT1/HD, RD3/RAD/RD7, SEG-Y, ASCII; F-K, deconvolución, Hilbert, corrección topográfica, GPS.
+5. 3D / time slices y empaquetado final Intel + ARM.
+
+## Estado de avance
+- [x] Plan aprobado (2026-11-17).
+- [x] Requisito agregado: CTM12 (EPSG:9377) en las exportaciones con coordenadas; es el valor por defecto en DXF.
+- [x] Paso 0 (2026-11-17): Python 3.12.10 universal2, `.venv`, dependencias fijadas, esqueleto `src/softradar/`,
+      prueba de humo (8 pruebas: regla sin-Qt, CTM12, ventana), repo privado GitHub `softradar`.
+- [ ] Fase 1 — siguiente.
+- [ ] Fases 2 a 5.
+
+## Comandos
+- Pruebas: `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q`
+- Lint: `.venv/bin/ruff check src tests`
+- App: `.venv/bin/python -m softradar`
+- Agregar/actualizar dependencia: `pip install --only-binary=:all: X==versión` y fijarla a mano en `requirements*.txt`
+  (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
+
+## Notas técnicas
+- PROJ 9.8.1 (pyproj 3.8.0) nombra EPSG:9377 como "MAGNA-SIRGAS 2018 / Origen-Nacional". Bogotá (−74,0817; 4,6097)
+  → E 4 880 061,56 / N 2 067 458,02.
+- Se usa `PySide6-Essentials` (no el metapaquete `PySide6`) para reducir el tamaño del .app; incluye QtOpenGL.
+- `colorama` es dependencia de pyqtgraph (no eliminar de requirements.txt).

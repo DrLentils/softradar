@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "softradar"
+version = "0.0.1"
+description = "Procesamiento e interpretación de radargramas GPR para macOS"
+requires-python = ">=3.12,<3.13"
+license = "LicenseRef-Proprietary"
+readme = "README.md"
+# Versiones exactas en requirements.txt; aquí solo los nombres.
+dependencies = [
+    "PySide6-Essentials", "pyqtgraph", "PyOpenGL", "numpy", "scipy", "numba",
+    "matplotlib", "pillow", "ezdxf", "pyproj",
+]
+
+[project.scripts]
+softradar = "softradar.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]

@@ -1,0 +1,4 @@
+"""SoftRadar — procesamiento e interpretación de radargramas GPR."""
+
+__version__ = "0.0.1"
+APP_NAME = "SoftRadar"

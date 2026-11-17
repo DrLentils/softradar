@@ -1,0 +1,57 @@
+# --- Entorno virtual ---
+.venv/
+venv/
+env/
+
+# --- Builds y empaquetado ---
+build/
+dist/
+*.app
+*.dmg
+*.pkg
+*.spec.bak
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Sistema / editores ---
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# --- Datos GPR (nunca se versionan; sin distinguir mayúsculas) ---
+data/
+# GSSI
+*.[dD][zZ][tT]
+*.[dD][zZ][gG]
+*.[dD][zZ][xX]
+*.[dD][zZ][aA]
+# Sensors & Software
+*.[dD][tT]1
+*.[hH][dD]
+*.[gG][pP][sS]
+# MALÅ
+*.[rR][dD]3
+*.[rR][dD]7
+*.[rR][aA][dD]
+*.[mM][aA][rR]
+*.[cC][oO][rR]
+# SEG-Y
+*.[sS][gG][yY]
+*.[sS][eE][gG][yY]
+
+# --- Salidas de la app ---
+*.srproj
+exports/
+
+# Excepción: sintéticos pequeños generados por la propia app para pruebas
+!tests/fixtures/**
