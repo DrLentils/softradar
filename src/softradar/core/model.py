@@ -1,0 +1,90 @@
+"""Modelo de datos central: un radargrama (B-scan) con sus metadatos.
+
+Convenciones:
+- ``data`` es float32 con forma (n_muestras, n_trazas): filas = tiempo, columnas = trazas.
+- Tiempos en nanosegundos (ns), distancias en metros (m), velocidades en m/ns.
+- Las funciones de procesamiento nunca modifican un Radargram: devuelven uno nuevo (``replace``).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+C_M_NS = 0.299792458  # velocidad de la luz en el vacío (m/ns)
+
+
+def velocity_from_epsr(epsr: float) -> float:
+    """v = c / sqrt(εr), en m/ns."""
+    return C_M_NS / np.sqrt(max(float(epsr), 1.0))
+
+
+def epsr_from_velocity(v_m_ns: float) -> float:
+    """εr = (c / v)²."""
+    return (C_M_NS / float(v_m_ns)) ** 2
+
+
+@dataclass(frozen=True)
+class GpsTrack:
+    """Coordenadas WGS84 por traza (interpoladas desde el archivo GPS)."""
+
+    lon: np.ndarray
+    lat: np.ndarray
+    elev_m: np.ndarray
+
+
+@dataclass(frozen=True)
+class Radargram:
+    data: np.ndarray                 # float32 (n_muestras, n_trazas)
+    dt_ns: float                     # intervalo de muestreo (ns)
+    x_m: np.ndarray                  # posición de cada traza (m, o número de traza si no hay calibración)
+    t0_ns: float = 0.0               # tiempo de la primera muestra relativo al tiempo cero (ns)
+    v_m_ns: float = 0.1              # velocidad para conversión a profundidad (m/ns)
+    antenna_mhz: float | None = None
+    distance_calibrated: bool = False  # True si x_m está en metros reales
+    marks: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))  # índices de traza
+    gps: GpsTrack | None = None
+    header: dict[str, Any] = field(default_factory=dict)  # encabezado original (solo lectura)
+    source_path: str = ""
+    channel: int = 0
+
+    def __post_init__(self) -> None:
+        if self.data.ndim != 2:
+            raise ValueError("data debe ser 2D (muestras × trazas)")
+        if self.data.dtype != np.float32:
+            object.__setattr__(self, "data", self.data.astype(np.float32))
+        if len(self.x_m) != self.data.shape[1]:
+            raise ValueError("x_m debe tener una posición por traza")
+
+    # --- propiedades derivadas ---
+    @property
+    def n_samples(self) -> int:
+        return self.data.shape[0]
+
+    @property
+    def n_traces(self) -> int:
+        return self.data.shape[1]
+
+    @property
+    def t_ns(self) -> np.ndarray:
+        """Eje de tiempo de cada muestra (ns), relativo al tiempo cero."""
+        return self.t0_ns + np.arange(self.n_samples, dtype=np.float64) * self.dt_ns
+
+    @property
+    def fs_mhz(self) -> float:
+        """Frecuencia de muestreo (MHz)."""
+        return 1000.0 / self.dt_ns
+
+    @property
+    def epsr(self) -> float:
+        return epsr_from_velocity(self.v_m_ns)
+
+    def depth_from_time(self, t_ns: np.ndarray | float) -> np.ndarray | float:
+        """Profundidad (m) = v · t / 2 (tiempo doble de viaje)."""
+        return self.v_m_ns * np.asarray(t_ns) / 2.0
+
+    def replace(self, **changes: Any) -> Radargram:
+        return dataclasses.replace(self, **changes)

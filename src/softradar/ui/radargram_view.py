@@ -1,0 +1,107 @@
+"""Visor de radargrama (B-scan) con pyqtgraph: zoom/pan fluido, ejes duales tiempo/profundidad."""
+
+from __future__ import annotations
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import QRectF, Signal
+
+from softradar.core.display import COLORMAPS, DisplaySettings, clip_limits
+from softradar.core.model import Radargram
+from softradar.ui.widgets import CommaAxis, DepthAxis
+
+
+class RadargramView(pg.GraphicsLayoutWidget):
+    # x (m), t (ns), profundidad (m), índice de traza, amplitud
+    sigCursor = Signal(float, float, float, int, float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.depth_axis = DepthAxis("right")
+        self.plot: pg.PlotItem = self.addPlot(
+            axisItems={"left": CommaAxis("left"), "bottom": CommaAxis("bottom"), "right": self.depth_axis}
+        )
+        self.plot.showAxis("right")
+        self.plot.invertY(True)
+        self.plot.setMenuEnabled(False)
+        self.plot.getViewBox().setDefaultPadding(0.0)
+        self.image = pg.ImageItem(autoDownsample=True)
+        self.plot.addItem(self.image)
+        self.plot.setLabel("left", "Tiempo doble de viaje (ns)")
+        self.plot.setLabel("bottom", "Distancia (m)")
+        self.plot.setLabel("right", "Profundidad (m)")
+        self._mark_lines: list[pg.InfiniteLine] = []
+        self.show_marks = True
+        self.rg: Radargram | None = None
+        self.display = DisplaySettings()
+        self.scene().sigMouseMoved.connect(self._on_mouse)
+
+    # --- datos ---
+    def set_radargram(self, rg: Radargram, reset_view: bool = False) -> None:
+        geometry_changed = (
+            self.rg is None
+            or self.rg.data.shape[1] != rg.data.shape[1]
+            or abs(self.rg.t_ns[0] - rg.t_ns[0]) > 1e-9
+            or self.rg.x_m[-1] != rg.x_m[-1]
+        )
+        self.rg = rg
+        x, t = rg.x_m, rg.t_ns
+        dx = (x[-1] - x[0]) / max(rg.n_traces - 1, 1) if rg.n_traces > 1 else 1.0
+        self.image.setImage(rg.data, autoLevels=False)
+        self.image.setRect(
+            QRectF(x[0] - dx / 2, t[0] - rg.dt_ns / 2, (x[-1] - x[0]) + dx, rg.n_samples * rg.dt_ns)
+        )
+        self.plot.setLabel("bottom", "Distancia (m)" if rg.distance_calibrated else "Traza (n.º)")
+        self.depth_axis.set_velocity(rg.v_m_ns)
+        self.plot.setLabel(
+            "right", f"Profundidad (m) · v = {rg.v_m_ns:.3f} m/ns".replace(".", ",")
+        )
+        self.apply_display(self.display)
+        self._draw_marks()
+        if reset_view or geometry_changed:
+            self.reset_view()
+
+    def apply_display(self, display: DisplaySettings) -> None:
+        self.display = display
+        cmap = pg.colormap.get(COLORMAPS.get(display.colormap, "gray"), source="matplotlib")
+        self.image.setLookupTable(cmap.getLookupTable(nPts=256))
+        if self.rg is not None:
+            self.image.setLevels(clip_limits(self.rg.data, display.clip_pct, display.gain_display))
+        self.plot.showAxis("right", display.show_depth)
+
+    def reset_view(self) -> None:
+        if self.rg is None:
+            return
+        x, t = self.rg.x_m, self.rg.t_ns
+        self.plot.getViewBox().setRange(xRange=(x[0], x[-1]), yRange=(t[0], t[-1]), padding=0)
+
+    def set_show_marks(self, on: bool) -> None:
+        self.show_marks = on
+        self._draw_marks()
+
+    def _draw_marks(self) -> None:
+        for ln in self._mark_lines:
+            self.plot.removeItem(ln)
+        self._mark_lines.clear()
+        if not self.show_marks or self.rg is None or len(self.rg.marks) == 0:
+            return
+        pen = pg.mkPen((230, 160, 0), width=1, style=pg.QtCore.Qt.PenStyle.DashLine)
+        for i, m in enumerate(self.rg.marks):
+            if 0 <= m < self.rg.n_traces:
+                ln = pg.InfiniteLine(pos=float(self.rg.x_m[m]), angle=90, pen=pen, movable=False,
+                                     label=f"M{i + 1}", labelOpts={"position": 0.02, "color": (200, 120, 0)})
+                self.plot.addItem(ln)
+                self._mark_lines.append(ln)
+
+    # --- cursor ---
+    def _on_mouse(self, pos) -> None:
+        if self.rg is None or not self.plot.sceneBoundingRect().contains(pos):
+            return
+        p = self.plot.getViewBox().mapSceneToView(pos)
+        rg = self.rg
+        xi = int(np.clip(np.searchsorted(rg.x_m, p.x()), 0, rg.n_traces - 1))
+        if xi > 0 and abs(rg.x_m[xi - 1] - p.x()) < abs(rg.x_m[xi] - p.x()):
+            xi -= 1
+        ti = int(np.clip(round((p.y() - rg.t0_ns) / rg.dt_ns), 0, rg.n_samples - 1))
+        amp = float(rg.data[ti, xi])
+        self.sigCursor.emit(float(p.x()), float(p.y()), float(rg.depth_from_time(p.y())), xi, amp)

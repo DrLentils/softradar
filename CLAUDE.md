@@ -79,7 +79,10 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
 - [x] Requisito agregado: CTM12 (EPSG:9377) en las exportaciones con coordenadas; es el valor por defecto en DXF.
 - [x] Paso 0 (2026-11-17): Python 3.12.10 universal2, `.venv`, dependencias fijadas, esqueleto `src/softradar/`,
       prueba de humo (8 pruebas: regla sin-Qt, CTM12, ventana), repo privado GitHub `softradar`.
-- [ ] Fase 1 — siguiente.
+- [x] Fase 1 (2026-11-17): lector DZT/DZG (SIR 3000), visor con marcas y eje de profundidad, espectro, tiempo cero
+      (umbral/pico/manual, alinear trazas), dewow/DC, remoción de fondo, ganancias (AGC, SEC, lineal, potencia,
+      por puntos), pasabanda, exportar PNG/TIFF/PDF, archivo de demostración. 55 pruebas. **Pendiente: visto bueno.**
+- [ ] Fase 2 — siguiente (tras visto bueno de la Fase 1).
 - [ ] Fases 2 a 5.
 
 ## Comandos
@@ -90,6 +93,10 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
 
 ## Notas técnicas
+- Tiempo cero automático: antes de detectar se aplica un pasaaltos (media móvil de 1 período de la antena)
+  con relleno por reflexión impar (2·x0 − x) en los bordes. Sin él, un «wow» fuerte disparaba el detector en la
+  muestra 0; con relleno «nearest» quedaba un residuo de ~3–6 % en el borde. Ventanas más largas adelantan el
+  arribo detectado (dispersan la ondícula); 1 período adelanta ~0,2 períodos frente a la traza cruda.
 - PROJ 9.8.1 (pyproj 3.8.0) nombra EPSG:9377 como "MAGNA-SIRGAS 2018 / Origen-Nacional". Bogotá (−74,0817; 4,6097)
   → E 4 880 061,56 / N 2 067 458,02.
 - Se usa `PySide6-Essentials` (no el metapaquete `PySide6`) para reducir el tamaño del .app; incluye QtOpenGL.

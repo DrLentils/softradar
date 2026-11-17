@@ -1,0 +1,122 @@
+"""Figuras para informe (PNG, TIFF, PDF) con matplotlib, sin pyplot (seguro en hilos)."""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+import textwrap
+from dataclasses import dataclass, field
+
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+
+from softradar import APP_NAME, __version__
+from softradar.core.display import COLORMAPS, DisplaySettings, clip_limits, nice_length
+from softradar.core.fmt import fmt_num
+from softradar.core.model import Radargram
+
+
+@dataclass
+class FigureOptions:
+    title: str = ""
+    width_cm: float = 25.0
+    height_cm: float = 14.0
+    dpi: int = 300
+    flow_lines: list[str] = field(default_factory=list)
+    display: DisplaySettings = field(default_factory=DisplaySettings)
+
+
+def _comma_formatter(decimals: int = 1):
+    from matplotlib.ticker import FuncFormatter
+
+    def f(v, _pos):
+        d = 0 if abs(v - round(v)) < 1e-9 else decimals
+        return fmt_num(v, d)
+
+    return FuncFormatter(f)
+
+
+def render_figure(rg: Radargram, opts: FigureOptions) -> Figure:
+    disp = opts.display
+    n_flow = len(opts.flow_lines)
+    extra_h_cm = 1.2 + 0.42 * max(n_flow, 1)
+    fig = Figure(figsize=(opts.width_cm / 2.54, (opts.height_cm + extra_h_cm) / 2.54), dpi=opts.dpi)
+    FigureCanvasAgg(fig)
+    total_h = opts.height_cm + extra_h_cm
+    bottom = (extra_h_cm + 0.3) / total_h
+    ax = fig.add_axes((0.08, bottom, 0.78, 1 - bottom - 0.12))
+    cax = fig.add_axes((0.92, bottom, 0.015, 1 - bottom - 0.12))
+
+    x = rg.x_m
+    t = rg.t_ns
+    dx = (x[-1] - x[0]) / max(rg.n_traces - 1, 1) if rg.n_traces > 1 else 1.0
+    extent = (x[0] - dx / 2, x[-1] + dx / 2, t[-1] + rg.dt_ns / 2, t[0] - rg.dt_ns / 2)
+    vmin, vmax = clip_limits(rg.data, disp.clip_pct, disp.gain_display)
+    im = ax.imshow(
+        rg.data, aspect="auto", cmap=COLORMAPS.get(disp.colormap, "gray"),
+        vmin=vmin, vmax=vmax, extent=extent, interpolation="bilinear", rasterized=True,
+    )
+    ax.set_xlabel("Distancia (m)" if rg.distance_calibrated else "Traza (n.º)")
+    ax.set_ylabel("Tiempo doble de viaje (ns)")
+    ax.xaxis.set_major_formatter(_comma_formatter())
+    ax.yaxis.set_major_formatter(_comma_formatter())
+    ax.tick_params(labelsize=8)
+
+    if disp.show_depth:
+        v = rg.v_m_ns
+        sec = ax.secondary_yaxis("right", functions=(lambda tt: v * tt / 2.0, lambda d: 2.0 * d / v))
+        sec.set_ylabel(f"Profundidad (m) — v = {fmt_num(v, 3)} m/ns, εr = {fmt_num(rg.epsr, 1)}", fontsize=8)
+        sec.yaxis.set_major_formatter(_comma_formatter(2))
+        sec.tick_params(labelsize=8)
+
+    cb = fig.colorbar(im, cax=cax)
+    cb.set_label("Amplitud (relativa)", fontsize=8)
+    cb.ax.tick_params(labelsize=7)
+    cb.ax.yaxis.set_major_formatter(_comma_formatter(0))
+
+    if rg.distance_calibrated:
+        length = nice_length(x[-1] - x[0])
+        bar = AnchoredSizeBar(
+            ax.transData, length, f"{fmt_num(length, 0 if length >= 1 else 2)} m", "lower left",
+            pad=0.4, color="black", frameon=True, size_vertical=(t[-1] - t[0]) * 0.008,
+            fontproperties={"size": 8},
+        )
+        bar.patch.set_alpha(0.75)
+        ax.add_artist(bar)
+
+    fname = os.path.basename(rg.source_path) or "(sin archivo)"
+    title = opts.title or fname
+    fig.text(0.08, 1 - 0.035 * 14 / total_h, title, fontsize=12, weight="bold", va="top")
+    info = [fname]
+    if rg.antenna_mhz:
+        info.append(f"antena {fmt_num(rg.antenna_mhz, 0)} MHz")
+    created = rg.header.get("created")
+    if created:
+        info.append(f"adquirido {created:%Y-%m-%d}")
+    info.append(f"{rg.n_traces} trazas × {rg.n_samples} muestras")
+    fig.text(0.08, 1 - 0.075 * 14 / total_h, " · ".join(info), fontsize=8, va="top", color="#333")
+
+    lines = opts.flow_lines or ["(sin procesamiento)"]
+    flow_txt = "Flujo de procesamiento: " + "  →  ".join(
+        f"{i + 1}. {s}" for i, s in enumerate(lines)
+    )
+    wrapped = "\n".join(textwrap.wrap(flow_txt, width=int(opts.width_cm * 5.2)))
+    fig.text(0.08, (extra_h_cm - 0.2) / total_h, wrapped, fontsize=7, va="top", color="#222")
+    fig.text(
+        0.99, 0.01,
+        f"{APP_NAME} {__version__} · {_dt.datetime.now():%Y-%m-%d %H:%M}",
+        fontsize=6, ha="right", va="bottom", color="#777",
+    )
+    return fig
+
+
+def export_figure(rg: Radargram, path: str, opts: FigureOptions) -> None:
+    """Guarda la figura; el formato sale de la extensión (.png, .tif/.tiff, .pdf)."""
+    fig = render_figure(rg, opts)
+    ext = os.path.splitext(path)[1].lower()
+    kwargs = {"dpi": opts.dpi}
+    if ext in (".tif", ".tiff"):
+        kwargs["pil_kwargs"] = {"compression": "tiff_lzw"}
+    fig.savefig(path, **kwargs)
+    fig.clf()

@@ -26,7 +26,7 @@ testpaths = ["tests"]
 qt_api = "pyside6"
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py312"
 src = ["src", "tests"]
 

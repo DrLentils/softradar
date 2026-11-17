@@ -8,11 +8,16 @@ def main() -> int:
 
     from softradar import APP_NAME
     from softradar.ui.main_window import MainWindow
+    from softradar.ui.widgets import setup_locale_and_pyqtgraph
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    setup_locale_and_pyqtgraph()
     win = MainWindow()
     win.show()
+    files = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if files:
+        win.open_file(files[0])
     return app.exec()
 
 
