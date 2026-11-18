@@ -1,5 +1,8 @@
 # Licencias de terceros
 
+Textos incluidos: `LGPL-3.0.txt` y `GPL-3.0.txt` (gnu.org), y el aviso de uso de Qt
+con el procedimiento para reemplazarlo en `AVISO_QT_LGPL.md`. Todo se copia dentro del .app y del .dmg.
+
 Versiones exactas según `requirements.txt` / `requirements-dev.txt`. Revisado: 2026-11-17.
 Criterio: la app puede comercializarse, por lo que **no se incluye código GPL/AGPL** en el producto distribuido.
 

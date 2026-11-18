@@ -25,6 +25,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
     (f"{MOD}0", "Alternar entre datos originales y procesados"),
     (f"{MOD}R", "Restablecer el zoom"),
     (f"{MOD}L", "Procesamiento por lote"),
+    (f"{MOD}G", "Rejilla 3D y cortes en tiempo"),
     (f"{MOD}S", "Guardar proyecto (.srproj)"),
     (f"⇧{MOD}S", "Guardar proyecto como…"),
     ("V / Esc", "Herramienta Navegar (zoom y desplazamiento)"),
@@ -248,6 +249,25 @@ def _sections() -> list[Section]:
         "archivo se ofrece guardar.",
     )))
 
+    s.append(Section("rejillas", "Rejillas 3D y cortes en tiempo", _p(
+        f"<i>Procesamiento → Rejilla 3D y cortes en tiempo…</i> ({MOD}G) combina perfiles paralelos en un "
+        "volumen y muestra <b>cortes horizontales</b> (time slices): mapas en planta de la energía reflejada "
+        "en una ventana de tiempo o profundidad. Revelan la continuidad de tuberías, cimientos, cavidades o "
+        "losas que en un perfil aislado son solo una hipérbola.",
+        "<b>Rejilla local</b>: agregue los perfiles en orden (línea 1, 2, 3…), indique la separación entre "
+        "líneas y si se recorrieron en <i>zigzag</i> (las líneas pares en sentido contrario se invierten). "
+        "«Paso entre líneas» menor que la separación interpola entre perfiles. Para exportar con "
+        "coordenadas, ubique la rejilla: inicio de la línea 1 en CTM12 y rumbo de las líneas.",
+        "<b>GPS</b>: con posiciones por traza (cualquier geometría) los cortes se interpolan en CTM12; las "
+        "celdas más lejanas que la «distancia máxima» de toda traza quedan sin dato (transparentes).",
+        "Cada perfil se procesa con el flujo actual (o una plantilla). El corte resume la ventana "
+        "«centro ± espesor/2» con la amplitud absoluta media, la RMS o la envolvente. Elija un espesor de "
+        "uno a dos períodos de la antena.",
+        "<b>Exportar</b>: PNG del corte (con archivo de mundo .pgw en CTM12 si la rejilla está ubicada, "
+        "para abrirlo en un SIG o AutoCAD), todos los cortes como serie de PNG, o un KMZ con los cortes "
+        "superpuestos en Google Earth. La pestaña <i>Vista 3D</i> muestra el volumen con transparencia "
+        "(requiere OpenGL).",
+    )))
     s.append(Section("visualizacion", "Visualización", _p(
         "<b>Paleta</b>: gris para informes; las divergentes (sísmica, rojo-azul) distinguen la polaridad.",
         "<b>Recorte (clip)</b>: percentil de amplitud que satura el color. Valores menores aumentan el "
@@ -332,6 +352,8 @@ def _sections() -> list[Section]:
         ("F-K", "Dominio frecuencia–número de onda: cada pendiente del radargrama es una recta por el origen."),
         ("Deconvolución", "Filtro que intenta deshacer el efecto de la ondícula (resolución) o de las "
          "reverberaciones (predictiva)."),
+        ("Corte en tiempo (time slice)", "Mapa en planta de la amplitud en una ventana de tiempo o "
+         "profundidad, construido a partir de perfiles paralelos."),
         ("Envolvente", "Amplitud instantánea de la traza analítica (Hilbert): energía sin oscilación."),
         ("CTM12", "Origen Nacional, proyección cartográfica única de Colombia (MAGNA-SIRGAS, EPSG:9377)."),
         ("Onda directa", "Señal que viaja de la antena emisora a la receptora por aire y superficie."),

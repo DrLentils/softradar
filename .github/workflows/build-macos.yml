@@ -1,0 +1,43 @@
+# Compila SoftRadar.app y el .dmg nativos para Apple Silicon (arm64) e Intel (x86_64).
+# Se ejecuta a mano (Actions → «Compilar macOS» → Run workflow) o al publicar una etiqueta v*.
+# Nota: en repositorios privados los minutos de macOS cuentan 10× en la cuota de GitHub Actions.
+name: Compilar macOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python 3.12.10 oficial (python.org, universal2) y entorno del proyecto
+        run: |
+          curl -fsSLo python.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg python.pkg -target /
+          PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
+          "$PY" -m venv .venv
+          .venv/bin/python -m pip install --only-binary=:all: -r requirements-dev.txt
+
+      - name: Compilar (pruebas, PyInstaller, firma ad-hoc, autoprueba, DMG)
+        run: packaging/build_macos.sh ${{ matrix.arch }}
+        # Para firmar con Developer ID y notarizar: importe el certificado en un llavero temporal y
+        # defina SIGN_ID y NOTARY_PROFILE (secretos del repositorio) en este paso.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoftRadar-macOS-${{ matrix.arch }}
+          path: dist/*.dmg
+          retention-days: 30

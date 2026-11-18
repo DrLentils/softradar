@@ -179,6 +179,9 @@ class MainWindow(InterpretationMixin, QMainWindow):
         self.act_batch = QAction("Procesamiento por lote…", self, shortcut="Ctrl+L")
         self.act_batch.triggered.connect(self.batch_dialog)
         m_proc.addAction(self.act_batch)
+        self.act_grid = QAction("Rejilla 3D y cortes en tiempo…", self, shortcut="Ctrl+G")
+        self.act_grid.triggered.connect(self.grid_window)
+        m_proc.addAction(self.act_grid)
 
         m_view = mb.addMenu("&Ver")
         self.act_original = QAction("Ver datos originales", self, checkable=True, shortcut="Ctrl+0")
@@ -485,6 +488,16 @@ class MainWindow(InterpretationMixin, QMainWindow):
         if self.source is not None and self.source.source_path:
             dlg.add_paths([self.source.source_path])
         dlg.exec()
+
+    def grid_window(self) -> None:
+        from softradar.ui.grid_window import GridWindow
+
+        self.ctrl.wait()
+        w = GridWindow(self.flow_panel.flow, self.display, self.settings.value("last_dir", ""), self)
+        if self.source is not None and self.raw_channels:
+            w.add_paths([self.raw_channels[0].source_path])
+        w.show()
+        self._grid_win = w
 
     def _selected_step_id(self) -> str | None:
         idx = self.flow_panel.current_index()

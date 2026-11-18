@@ -118,8 +118,12 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
       referencia); distancia por GPS; mapa del recorrido; exportación de datos procesados (SEG-Y/ASCII).
       220 pruebas. DT1/RD3/RD7 verificados contra GPRPy; SEG-Y solo contra la especificación (no hay
       archivos reales ni lector independiente). **Pendiente: visto bueno.**
-- [ ] Fase 5 — siguiente (tras visto bueno de la Fase 4).
-- [ ] Fases 2 a 5.
+- [x] Fase 4 aprobada por el usuario (2026-11-17).
+- [x] Fase 5 (2026-11-17): rejillas 3D (local con zigzag/desplazamientos, o GPS en CTM12), cortes en
+      tiempo/profundidad (|A| media, RMS, envolvente), vista 3D (GLVolumeItem), exportación PNG+.pgw y KMZ;
+      empaquetado: `packaging/build_macos.sh`, spec PyInstaller, autoprueba `--autoprueba`, ícono,
+      entitlements, DMG, apertura desde Finder, GitHub Actions (arm64 + x86_64). x86_64 compilado y
+      autoprobado en este Mac; arm64 pendiente de ejecutar en Actions. **Pendiente: visto bueno.**
 
 ## Comandos
 - Preferencias y plantillas de usuario: `SOFTRADAR_DATA_DIR=<carpeta>` las aísla en un .ini (las pruebas lo
@@ -132,6 +136,16 @@ Plan completo aprobado: ver sección "Fases". Detenerse al final de cada fase, e
   (y en `LICENSES/THIRD_PARTY.md`). Siempre ruedas binarias: nada se compila desde fuente.
 
 ## Notas técnicas
+- Empaquetado: macOS mínimo = máximo de las etiquetas de las ruedas (`packaging/min_macos.py`). Hoy x86_64
+  exige macOS 15 (pyproj 3.8.0); bajar el mínimo en Intel requeriría fijar un pyproj con rueda más antigua.
+- El .app incluye el .py de `processing/migration.py` (module_collection_mode) para que Numba ubique su
+  caché; `NUMBA_CACHE_DIR` apunta a la carpeta de datos del usuario. matplotlib: backends PDF/SVG como
+  hiddenimports (los importa al guardar; PyInstaller no los ve). La autoprueba detectó ambos casos.
+- Firma: la identidad del llavero es «Apple Development» (no sirve para distribuir). Sin Developer ID se
+  firma ad-hoc; el LÉAME del DMG explica «Abrir igualmente» (macOS 15+) y `xattr -dr`.
+- Cortes por GPS: las celdas sobre una traza toman el valor medido (en el borde de la envolvente convexa
+  la triangulación de puntos casi colineales da ceros); griddata en coordenadas locales (precisión).
+- pyqtgraph está en `imageAxisOrder=row-major`: las imágenes se pasan como (filas = y, columnas = x).
 - SEG-Y en GPR: Δt del encabezado se interpreta en picosegundos (advertencia); el usuario lo corrige con
   el override `dt_ns` (Archivo → Encabezado), que también reescala `t0_ns`.
 - Deconvolución: ventana de diseño Tukey 10 % (una Hann completa deforma la autocorrelación).

@@ -147,7 +147,7 @@ def read_segy(path: str | os.PathLike, dt_unit: str = "auto") -> list[Radargram]
             x = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(sx), np.diff(sy)))])
             if counit not in (0, 1):
                 warnings.append(f"Unidad de coordenadas {counit} no reconocida; se usa la distancia acumulada.")
-            elif np.any(sx != 0):
+            elif np.any(sy != 0):  # X e Y: coordenadas planas reales (solo X = distancia del perfil)
                 warnings.append("Coordenadas proyectadas de sistema desconocido: solo se usa la distancia "
                                 "acumulada (georreferencie el perfil para exportar coordenadas).")
         calibrated = bool(x[-1] > 0 and np.all(np.diff(x) >= 0))
