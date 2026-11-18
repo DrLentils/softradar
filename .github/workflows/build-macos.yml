@@ -30,6 +30,7 @@ jobs:
           PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
           "$PY" -m venv .venv
           .venv/bin/python -m pip install --only-binary=:all: -r requirements-dev.txt
+          .venv/bin/python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Compilar (pruebas, PyInstaller, firma ad-hoc, autoprueba, DMG)
         run: packaging/build_macos.sh ${{ matrix.arch }}
